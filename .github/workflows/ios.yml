@@ -52,6 +52,7 @@ jobs:
       - name: Build iOS (unsigned)
         run: |
           set -e
+          echo "127.0.0.1:1420" > "$TMPDIR/com.hghub.player-server-addr" || true
           cd src-tauri/gen/apple
           echo "--- gen/apple ---"
           ls -la
@@ -62,11 +63,11 @@ jobs:
           SCHEME=$(python3 -c "import json; d=json.load(open('/tmp/list.json')); s=d.get('project',{}).get('schemes') or []; print(s[0] if s else '')")
           echo "scheme: $SCHEME"
           if [ -z "$SCHEME" ]; then echo "no scheme"; exit 1; fi
-          xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration Release -sdk iphoneos \
+          xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration release -sdk iphoneos \
             -derivedDataPath "$PWD/../build-ios" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
             build
-          APP=$(find "$PWD/../build-ios/Build/Products/Release-iphoneos" -maxdepth 1 -name '*.app' | head -1)
+          APP=$(find "$PWD/../build-ios/Build/Products" -maxdepth 2 -name '*.app' | head -1)
           echo "app: $APP"
           ls -la "$APP" | head
           rm -rf "$PWD/../ipa"
