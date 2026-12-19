@@ -1,0 +1,84 @@
+name: iOS unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show environment
+        run: |
+          sw_vers
+          xcodebuild -version
+          rustc --version
+          cargo --version
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@10 --activate || npm i -g pnpm@10
+          pnpm --version
+
+      - name: Rust iOS target
+        run: rustup target add aarch64-apple-ios
+
+      - name: Install xcodegen and cocoapods
+        run: |
+          brew install xcodegen cocoapods 2>&1 | tail -5
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build frontend
+        run: pnpm build
+
+      - name: Init iOS project
+        env:
+          CI: "true"
+        run: pnpm tauri ios init --ci
+
+      - name: Build iOS (unsigned)
+        run: |
+          set -e
+          cd src-tauri/gen/apple
+          echo "--- gen/apple ---"
+          ls -la
+          PROJ=$(ls -d *.xcodeproj | head -1)
+          echo "project: $PROJ"
+          xcodebuild -list -project "$PROJ" || true
+          xcodebuild -list -project "$PROJ" -json > /tmp/list.json || true
+          cat /tmp/list.json || true
+          SCHEME=$(python3 -c "import json; d=json.load(open('/tmp/list.json')); s=d.get('project',{}).get('schemes') or []; print(s[0] if s else '')")
+          echo "scheme: $SCHEME"
+          if [ -z "$SCHEME" ]; then echo "no scheme"; exit 1; fi
+          xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration Release -sdk iphoneos \
+            -derivedDataPath "$PWD/../build-ios" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            build
+          APP=$(find "$PWD/../build-ios/Build/Products/Release-iphoneos" -maxdepth 1 -name '*.app' | head -1)
+          echo "app: $APP"
+          ls -la "$APP" | head
+          rm -rf "$PWD/../ipa"
+          mkdir -p "$PWD/../ipa/Payload"
+          cp -R "$APP" "$PWD/../ipa/Payload/"
+          cd "$PWD/../ipa"
+          zip -r HGhub-unsigned.ipa Payload
+          ls -la HGhub-unsigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: HGhub-ios-unsigned-ipa
+          path: src-tauri/gen/ipa/HGhub-unsigned.ipa

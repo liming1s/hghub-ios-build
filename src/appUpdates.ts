@@ -1,0 +1,66 @@
+// 应用更新检查：读取服务器上的 version.json
+const UPDATE_URL = "https://658666.xyz/pub/version.json";
+
+export type AppRelease = { tag: string; url: string; available: boolean; notes?: string };
+
+function compareNumeric(left: string, right: string): number {
+  if (left.length !== right.length) return left.length > right.length ? 1 : -1;
+  return left === right ? 0 : left > right ? 1 : -1;
+}
+
+function versionParts(value: string) {
+  const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*))?(?:\+[\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*)?$/.exec(value);
+  const prerelease = match?.[4]?.split(".") ?? [];
+  if (!match || prerelease.some(part => /^0\d+$/.test(part))) throw new Error("无法识别版本号，请稍后重试");
+  return { core: match.slice(1, 4), prerelease };
+}
+
+// SemVer precedence: numeric components, then prerelease identifiers; ignore build metadata.
+export function compareVersions(left: string, right: string): number {
+  const a = versionParts(left), b = versionParts(right);
+  for (let i = 0; i < 3; i++) {
+    const diff = compareNumeric(a.core[i], b.core[i]);
+    if (diff !== 0) return diff;
+  }
+  if (!a.prerelease.length || !b.prerelease.length) return Number(!a.prerelease.length) - Number(!b.prerelease.length);
+  for (let i = 0; i < Math.max(a.prerelease.length, b.prerelease.length); i++) {
+    const x = a.prerelease[i], y = b.prerelease[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    if (x === y) continue;
+    const nx = /^\d+$/.test(x), ny = /^\d+$/.test(y);
+    if (nx && ny) return compareNumeric(x, y);
+    if (nx !== ny) return nx ? -1 : 1;
+    return x > y ? 1 : -1;
+  }
+  return 0;
+}
+
+export async function checkAppUpdate(currentVersion: string, signal: AbortSignal): Promise<AppRelease | null> {
+  let response: Response;
+  try {
+    response = await fetch(UPDATE_URL, {
+      headers: { Accept: "application/json" },
+      credentials: "omit", cache: "no-store", signal,
+    });
+  } catch (error) {
+    if (signal.aborted) throw error;
+    throw new Error("无法连接更新服务器，请检查网络后重试");
+  }
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`检查更新失败（HTTP ${response.status}），请稍后重试`);
+  let data: any;
+  try { data = await response.json(); }
+  catch { throw new Error("更新服务器返回的信息无效，请稍后重试"); }
+  if (!data || typeof data.version !== "string" || typeof data.url !== "string") {
+    throw new Error("更新服务器返回的信息无效，请稍后重试");
+  }
+  const tag = "v" + String(data.version).replace(/^v/, "");
+  const available = compareVersions(tag, currentVersion) > 0;
+  return {
+    tag,
+    url: data.url,
+    available,
+    notes: typeof data.notes === "string" ? data.notes : undefined,
+  };
+}

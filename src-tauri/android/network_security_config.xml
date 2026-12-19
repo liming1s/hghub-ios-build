@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <!-- HPP delivers authenticated media resources over its app-local server. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+        <!-- 授权服务器（内网穿透地址，HTTP） -->
+        <domain includeSubdomains="true">103.236.97.121</domain>
+    </domain-config>
+    <!-- 上游内容站：允许明文，兼容部分 CDN -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">languodrama.com</domain>
+        <domain includeSubdomains="true">chengguodj.com</domain>
+        <domain includeSubdomains="true">huangguoai.com</domain>
+    </domain-config>
+</network-security-config>
