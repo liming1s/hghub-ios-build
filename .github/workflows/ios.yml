@@ -49,27 +49,55 @@ jobs:
           CI: "true"
         run: pnpm tauri ios init --ci
 
+      - name: Prebuild Rust lib for iOS
+        run: |
+          set -e
+          cd src-tauri
+          export TAURI_ENV_PLATFORM=ios
+          export TAURI_ENV_TARGET_TRIPLE=aarch64-apple-ios
+          export TAURI_ENV_ARCH=aarch64
+          export TAURI_ENV_FAMILY=unix
+          export TAURI_ENV_PLATFORM_VERSION="1.0"
+          export TAURI_ENV_DEBUG=false
+          cargo build --release --target aarch64-apple-ios --lib
+          mkdir -p gen/apple/Externals/arm64/release
+          cp target/aarch64-apple-ios/release/libhuangguo_client_lib.a gen/apple/Externals/arm64/release/libapp.a
+          ls -la gen/apple/Externals/arm64/release/
+
+      - name: Strip Build Rust Code script from project.yml
+        run: |
+          set -e
+          python3 - <<'PYEOF'
+          from pathlib import Path
+          p = Path('src-tauri/gen/apple/project.yml')
+          lines = p.read_text().splitlines()
+          out = []
+          for line in lines:
+              if 'xcode-script' in line:
+                  indent = line[:len(line) - len(line.lstrip())]
+                  out.append(indent + '- script: echo prebuilt rust lib')
+                  print('stripped:', line[:120])
+              else:
+                  out.append(line)
+          p.write_text('\n'.join(out) + '\n')
+          PYEOF
+          cd src-tauri/gen/apple
+          xcodegen generate
+
       - name: Build iOS (unsigned)
         run: |
           set -e
-          echo "127.0.0.1:1420" > "$TMPDIR/com.hghub.player-server-addr" || true
           cd src-tauri/gen/apple
-          echo "--- gen/apple ---"
-          ls -la
           PROJ=$(ls -d *.xcodeproj | head -1)
-          echo "project: $PROJ"
-          xcodebuild -list -project "$PROJ" -json > /tmp/list.json || true
-          cat /tmp/list.json || true
-          SCHEME=$(python3 -c "import json; d=json.load(open('/tmp/list.json')); s=d.get('project',{}).get('schemes') or []; print(s[0] if s else '')")
-          echo "scheme: $SCHEME"
-          if [ -z "$SCHEME" ]; then echo "no scheme"; exit 1; fi
+          xcodebuild -list -project "$PROJ" -json > /tmp/list.json
+          SCHEME=$(python3 -c "import json; d=json.load(open('/tmp/list.json')); print(d['project']['schemes'][0])")
+          echo "project=$PROJ scheme=$SCHEME"
           xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration release -sdk iphoneos \
             -derivedDataPath "$PWD/../build-ios" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
-            build
+            build 2>&1 | tee /tmp/xcodebuild.log
           APP=$(find "$PWD/../build-ios/Build/Products" -maxdepth 2 -name '*.app' | head -1)
           echo "app: $APP"
-          ls -la "$APP" | head
           rm -rf "$PWD/../ipa"
           mkdir -p "$PWD/../ipa/Payload"
           cp -R "$APP" "$PWD/../ipa/Payload/"
@@ -78,7 +106,11 @@ jobs:
           ls -la HGhub-unsigned.ipa
 
       - name: Upload IPA
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: HGhub-ios-unsigned-ipa
-          path: src-tauri/gen/ipa/HGhub-unsigned.ipa
+          path: |
+            src-tauri/gen/ipa/HGhub-unsigned.ipa
+            /tmp/xcodebuild.log
+          if-no-files-found: warn
