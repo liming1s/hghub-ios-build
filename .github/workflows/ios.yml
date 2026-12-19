@@ -87,7 +87,8 @@ jobs:
       - name: Build iOS (unsigned)
         run: |
           set -eo pipefail
-          SWIFT_LIB=$(find /Applications/Xcode*.app -name 'libswiftCompatibility56.a' 2>/dev/null | head -1 || true)
+          SWIFT_LIB=$(find /Applications/Xcode*.app -path '*swift/iphoneos/libswiftCompatibility56.a' 2>/dev/null | head -1 || true)
+          echo "candidates:"; find /Applications/Xcode*.app -name 'libswiftCompatibility56.a' 2>/dev/null | head -10 || true
           echo "swift compat lib: $SWIFT_LIB"
           EXTRA_LDFLAGS=""
           if [ -n "$SWIFT_LIB" ]; then EXTRA_LDFLAGS="-L$(dirname "$SWIFT_LIB")"; fi
