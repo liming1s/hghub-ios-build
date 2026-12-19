@@ -4,7 +4,7 @@ import type { MediaItem } from "./protocol";
 import { clearMetadataCache } from './metadataCache';
 import { emptyUpdateState, pendingUpdates, tickPluginUpdates, type UpdateState } from "./updateClient";
 
-import { readSourceTags, writeSourceTags, type SourceTag } from "./sourceTags";
+import { ensureBuiltinTag, readSourceTags, writeSourceTags, type SourceTag } from "./sourceTags";
 
 export interface LocalProgress { pluginId: string; mediaId: string; playlistId?: string; episodeId: string; positionSec: number; durationSec?: number; at: number }
 export interface LibraryEntry { pluginId: string; mediaId: string; item: MediaItem; favorite: boolean; tracking: boolean; updatedAt: number; lastProgress?: LocalProgress; latestLabel?: string }
@@ -58,8 +58,9 @@ export function HostProvider({ children }: { children: React.ReactNode }) {
   }, [updates.policy.autoInstall, updates.items.map(i => `${i.id}:${i.status}:${i.version}`).join("|")]);
   const [sourceTags, setSourceTags] = useState(readSourceTags);
   const saveSourceTags = useCallback((tags: SourceTag[]) => {
-    writeSourceTags(tags);
-    setSourceTags(tags);
+    const ensured = ensureBuiltinTag(tags);
+    writeSourceTags(ensured);
+    setSourceTags(ensured);
   }, []);
   const [prefs, setPreferences] = useState<Preferences>(readPreferences);
   const setPrefs = useCallback((p: Partial<Preferences>) => setPreferences(old => ({ ...old, ...p })), []);
