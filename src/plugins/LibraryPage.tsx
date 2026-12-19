@@ -16,6 +16,20 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
   const [filter,setFilter]=useState("");
   const [selecting, setSelecting] = useState(false), [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState(""), [busy, setBusy] = useState(false), [notice, setNotice] = useState("");
+  const [license, setLicense] = useState<{ expiresAt?: number; productName?: string } | null>(null);
+  useEffect(() => {
+    const readLic = () => {
+      try {
+        const raw = localStorage.getItem("hghub.license.v1");
+        setLicense(raw ? JSON.parse(raw) : null);
+      } catch { setLicense(null); }
+    };
+    readLic();
+    window.addEventListener("focus", readLic);
+    return () => window.removeEventListener("focus", readLic);
+  }, []);
+  const licenseDaysLeft = license?.expiresAt ? Math.max(0, Math.ceil((license.expiresAt - Date.now()) / 86400000)) : 0;
+  const licenseDate = license?.expiresAt ? new Date(license.expiresAt) : null;
   const visible = host.library.filter(e => kind === "history" ? !!e.lastProgress : trackingOnly ? e.tracking : e.favorite)
     .filter(e => host.prefs.mature || !host.plugins.find(p => p.meta.id === e.pluginId)?.meta.mature)
     .filter(e=>e.item.title.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
@@ -62,6 +76,13 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
       <h2 className="library-grid-title">{kind==="history"?"观看历史":trackingOnly?"追更中的作品":"全部收藏"}</h2><section className={"hpp-local-library"+(kind==="history"?" library-history":"")}>{visible.map(entry=><LibraryCard key={libraryKey(entry.pluginId,entry.mediaId)} entry={entry} open={open} history={kind==="history"} fail={setError} selection={kind==="history"&&selecting?{checked:selected.includes(libraryKey(entry.pluginId,entry.mediaId)),disabled:busy||selected.length>=500&&!selected.includes(libraryKey(entry.pluginId,entry.mediaId)),change:checked=>setSelected(old=>checked?[...old,libraryKey(entry.pluginId,entry.mediaId)]:old.filter(key=>key!==libraryKey(entry.pluginId,entry.mediaId)))}:undefined}/>)}</section>
       {!visible.length&&<div className="hpp-empty">{kind==="history"?<IHist size={38}/>:<IStar size={38}/>}<h2>{kind==="history"?"你的下一段故事，从这里继续":trackingOnly?"还没有追更作品":"把喜欢的作品，留在这里"}</h2><p>{kind==="history"?"播放过的作品与观看进度会自动保存。":"在播放器或作品详情中收藏，无需登录。"}</p></div>}
     </>}
+    {license?.expiresAt ? (
+      <section className="hpp-license-card" style={{margin:"14px 16px 0",padding:"12px 16px",borderRadius:"14px",background:"rgba(127,127,127,.12)"}}>
+        <div style={{fontSize:"13px",fontWeight:600}}>授权信息{license.productName ? " · " + license.productName : ""}</div>
+        <div style={{marginTop:"4px",fontSize:"12px",opacity:.7}}>到期时间：{licenseDate ? licenseDate.getFullYear() + "-" + String(licenseDate.getMonth()+1).padStart(2,"0") + "-" + String(licenseDate.getDate()).padStart(2,"0") : "-"}</div>
+        <div style={{marginTop:"2px",fontSize:"12px",opacity:.7}}>剩余时间：{licenseDaysLeft > 0 ? licenseDaysLeft + " 天" : "已到期"}</div>
+      </section>
+    ) : null}
     <section className="hpp-support-qq" style={{margin:"14px 16px 24px",padding:"14px 16px",borderRadius:"14px",background:"rgba(127,127,127,.12)",textAlign:"center"}}>
       <div style={{fontSize:"13px",fontWeight:600}}>售后客服 QQ：2741625118</div>
       <div style={{marginTop:"4px",fontSize:"12px",opacity:.65}}>软件遇到问题以及续费请联系客服</div>
