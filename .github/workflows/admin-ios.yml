@@ -1,0 +1,126 @@
+name: Admin iOS unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'admin/**'
+    branches: [ main ]
+
+jobs:
+  build-admin-ios:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show environment
+        run: |
+          sw_vers
+          xcodebuild -version
+          rustc --version
+          cargo --version
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Rust iOS target
+        run: rustup target add aarch64-apple-ios
+
+      - name: Install xcodegen and cocoapods
+        run: brew install xcodegen cocoapods 2>&1 | tail -5
+
+      - name: Install deps
+        working-directory: admin
+        run: npm install --no-audit --no-fund
+
+      - name: Init iOS project
+        working-directory: admin
+        env:
+          CI: "true"
+        run: npx tauri ios init --ci
+
+      - name: Apply app icons
+        run: |
+          set -e
+          SRC=admin/src-tauri/icons/ios
+          DST=admin/src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset
+          ls -la "$SRC" "$DST" | head -40
+          cp -f "$SRC"/*.png "$DST"/
+          ls -la "$DST" | head -20
+
+      - name: Prebuild Rust lib for iOS
+        working-directory: admin/src-tauri
+        run: |
+          set -e
+          export TAURI_ENV_PLATFORM=ios
+          export TAURI_ENV_TARGET_TRIPLE=aarch64-apple-ios
+          export TAURI_ENV_ARCH=aarch64
+          export TAURI_ENV_FAMILY=unix
+          export TAURI_ENV_PLATFORM_VERSION="1.0"
+          export TAURI_ENV_DEBUG=false
+          cargo build --release --target aarch64-apple-ios --lib
+          mkdir -p gen/apple/Externals/arm64/release
+          cp target/aarch64-apple-ios/release/libhghub_admin_lib.a gen/apple/Externals/arm64/release/libapp.a
+          ls -la gen/apple/Externals/arm64/release/
+
+      - name: Strip Build Rust Code script from project.yml
+        run: |
+          set -e
+          python3 - <<'PYEOF'
+          from pathlib import Path
+          p = Path('admin/src-tauri/gen/apple/project.yml')
+          lines = p.read_text().splitlines()
+          out = []
+          for line in lines:
+              if 'xcode-script' in line:
+                  indent = line[:len(line) - len(line.lstrip())]
+                  out.append(indent + '- script: echo prebuilt rust lib')
+              else:
+                  out.append(line)
+          p.write_text('\n'.join(out) + '\n')
+          PYEOF
+          cd admin/src-tauri/gen/apple
+          xcodegen generate
+
+      - name: Build iOS (unsigned)
+        run: |
+          set -eo pipefail
+          SWIFT_LIB=$(find /Applications/Xcode*.app -path '*swift/iphoneos/libswiftCompatibility56.a' 2>/dev/null | head -1 || true)
+          echo "swift compat lib: $SWIFT_LIB"
+          EXTRA_LDFLAGS=""
+          if [ -n "$SWIFT_LIB" ]; then EXTRA_LDFLAGS="-L$(dirname "$SWIFT_LIB")"; fi
+          echo "extra ldflags: $EXTRA_LDFLAGS"
+          cd admin/src-tauri/gen/apple
+          PROJ=$(ls -d *.xcodeproj | head -1)
+          xcodebuild -list -project "$PROJ" -json > /tmp/list.json
+          SCHEME=$(python3 -c "import json; d=json.load(open('/tmp/list.json')); print(d['project']['schemes'][0])")
+          echo "project=$PROJ scheme=$SCHEME"
+          xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration release -sdk iphoneos \
+            -derivedDataPath "$PWD/../build-ios" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            OTHER_LDFLAGS="$EXTRA_LDFLAGS" \
+            build 2>&1 | tee /tmp/xcodebuild.log
+          APP=$(find "$PWD/../build-ios/Build/Products" -maxdepth 2 -name '*.app' | head -1)
+          echo "app: $APP"
+          test -f "$APP/Info.plist"
+          ls -la "$APP"
+          rm -rf "$PWD/../ipa"
+          mkdir -p "$PWD/../ipa/Payload"
+          cp -R "$APP" "$PWD/../ipa/Payload/"
+          cd "$PWD/../ipa"
+          zip -r HGhubAdmin-unsigned.ipa Payload
+          ls -la HGhubAdmin-unsigned.ipa
+
+      - name: Upload IPA
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: HGhubAdmin-ios-unsigned-ipa
+          path: |
+            admin/src-tauri/gen/ipa/HGhubAdmin-unsigned.ipa
+            /tmp/xcodebuild.log
+          if-no-files-found: warn
