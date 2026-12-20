@@ -43,6 +43,14 @@ jobs:
           CI: "true"
         run: npx tauri ios init --ci
 
+      - name: Set Chinese display name
+        run: |
+          set -e
+          PLIST=$(ls admin/src-tauri/gen/apple/*_iOS/Info.plist | head -1)
+          echo "plist: $PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleDisplayName" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string HGhub管理" "$PLIST"
+
       - name: Apply app icons
         run: |
           set -e
