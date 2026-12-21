@@ -104,10 +104,28 @@ async function ensureBuiltinPlugins(onProgress?: (s: string) => void): Promise<v
     installed = [];
   }
   const haveIds = new Set(installed.map((p) => p && p.meta && p.meta.id).filter(Boolean));
+  const versions = new Map<string, string>();
+  for (const p of installed) {
+    const id = p && p.meta && p.meta.id;
+    if (id) versions.set(id, String((p.meta && p.meta.version) || ""));
+  }
+  const isNewer = (a: string, b: string) => {
+    const x = a.split(".").map(Number), y = b.split(".").map(Number);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) {
+      const d = (x[i] || 0) - (y[i] || 0);
+      if (d !== 0) return d > 0;
+    }
+    return false;
+  };
 
   for (const bp of BUILTIN_PLUGINS) {
-    if (haveIds.has(bp.id)) continue;
     if (haveIds.has(bp.id + ".source")) continue;
+    const cur = versions.get(bp.id);
+    if (cur !== undefined) {
+      const mv = /version\s*:\s*['"]([^'"]+)['"]/.exec(bp.code.slice(0, 1500));
+      const ver = mv ? mv[1] : "";
+      if (!ver || !isNewer(ver, cur)) continue;
+    }
     try {
       onProgress?.("正在安装 " + bp.name + "…");
       await pluginCommand("import", { code: bp.code, allowDowngrade: true, installOnly: false });
