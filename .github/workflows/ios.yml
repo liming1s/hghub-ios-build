@@ -83,6 +83,10 @@ jobs:
           PYEOF
           cd src-tauri/gen/apple
           xcodegen generate
+          PLIST=$(ls *_iOS/Info.plist | head -1)
+          echo "info plist: $PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :CFBundleDisplayName" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 果果聚合" "$PLIST"
 
       - name: Build iOS (unsigned)
         run: |
