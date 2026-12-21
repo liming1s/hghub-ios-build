@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "HGhub",
-  "version": "0.0.11",
+  "version": "0.0.12",
   "identifier": "com.hghub.player",
   "build": {
     "beforeDevCommand": "node scripts/sync-android-network.mjs && pnpm dev",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "HGhub",
+        "title": "果果聚合",
         "width": 1200,
         "height": 780,
         "minWidth": 900,
