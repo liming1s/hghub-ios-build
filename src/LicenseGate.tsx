@@ -240,6 +240,14 @@ export default function LicenseGate({ children }: { children: React.ReactNode })
 
         {msg ? <div className="mt-4 text-center text-sm text-red-400">{msg}</div> : null}
         {hint ? <div className="mt-2 text-center text-xs opacity-50">{hint}</div> : null}
+        <div className="mt-6 text-center text-xs leading-5 opacity-60">
+          黄果  橙果 野果 橙果 真人系列 ♂♂猎奇 吃瓜黑料
+          <br />
+          30+网站内容持续更新中
+        </div>
+        <div className="mt-2 text-center text-xs font-semibold text-amber-400">
+          购买授权添加QQ：2741625118
+        </div>
         <div className="absolute bottom-8 left-0 right-0 text-center text-xs opacity-30">
           授权问题请联系客服
         </div>
