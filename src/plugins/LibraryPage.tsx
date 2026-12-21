@@ -16,7 +16,7 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
   const [filter,setFilter]=useState("");
   const [selecting, setSelecting] = useState(false), [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState(""), [busy, setBusy] = useState(false), [notice, setNotice] = useState("");
-  const [license, setLicense] = useState<{ expiresAt?: number; productName?: string } | null>(null);
+  const [license, setLicense] = useState<{ key?: string; expiresAt?: number; productName?: string } | null>(null);
   useEffect(() => {
     const readLic = () => {
       try {
@@ -79,6 +79,7 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
     {license?.expiresAt ? (
       <section className="hpp-license-card" style={{margin:"14px 16px 0",padding:"12px 16px",borderRadius:"14px",background:"rgba(127,127,127,.12)"}}>
         <div style={{fontSize:"13px",fontWeight:600}}>授权信息{license.productName ? " · " + license.productName : ""}</div>
+        <div style={{marginTop:"4px",fontSize:"12px",opacity:.85,wordBreak:"break-all"}}>我的授权码：{license.key || "-"}</div>
         <div style={{marginTop:"4px",fontSize:"12px",opacity:.7}}>到期时间：{licenseDate ? licenseDate.getFullYear() + "-" + String(licenseDate.getMonth()+1).padStart(2,"0") + "-" + String(licenseDate.getDate()).padStart(2,"0") : "-"}</div>
         <div style={{marginTop:"2px",fontSize:"12px",opacity:.7}}>剩余时间：{licenseDaysLeft > 0 ? licenseDaysLeft + " 天" : "已到期"}</div>
       </section>
