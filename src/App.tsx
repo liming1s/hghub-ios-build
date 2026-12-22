@@ -25,6 +25,7 @@ import ImmersiveHome from "./plugins/ImmersiveHome";
 import { runBack } from "./back";
 import { addPluginListener, invoke } from "@tauri-apps/api/core";
 import UpdatePopup from "./UpdatePopup";
+import AnnouncementPopup from "./AnnouncementPopup";
 export default function App() { return <HostProvider><Application/></HostProvider>; }
 function Application() {
   const app=useStore(),host=useHost(),[collapsed,setCollapsed]=useState(false),top=app.stack[app.stack.length-1];
@@ -56,6 +57,7 @@ function Application() {
     {isMobile&&!top&&!app.fs&&!app.clean&&!app.watching&&<TabBar/>}
     {app.platform==="windows"&&<ResizeHandles/>}
     <UpdatePopup/>
+    <AnnouncementPopup/>
   </div>;
 }
 function ContentRoute({ page, active }: { page: Extract<import("./store").Page, { kind: "live" | "articles" | "article" | "feed" | "recommendations" }>; active: boolean }) {

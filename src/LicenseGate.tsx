@@ -105,9 +105,13 @@ async function ensureBuiltinPlugins(onProgress?: (s: string) => void): Promise<v
   }
   const haveIds = new Set(installed.map((p) => p && p.meta && p.meta.id).filter(Boolean));
   const versions = new Map<string, string>();
+  const names = new Map<string, string>();
   for (const p of installed) {
     const id = p && p.meta && p.meta.id;
-    if (id) versions.set(id, String((p.meta && p.meta.version) || ""));
+    if (id) {
+      versions.set(id, String((p.meta && p.meta.version) || ""));
+      names.set(id, String((p.meta && p.meta.name) || ""));
+    }
   }
   const isNewer = (a: string, b: string) => {
     const x = a.split(".").map(Number), y = b.split(".").map(Number);
@@ -124,7 +128,8 @@ async function ensureBuiltinPlugins(onProgress?: (s: string) => void): Promise<v
     if (cur !== undefined) {
       const mv = /version\s*:\s*['"]([^'"]+)['"]/.exec(bp.code.slice(0, 1500));
       const ver = mv ? mv[1] : "";
-      if (!ver || !isNewer(ver, cur)) continue;
+      const sameName = names.get(bp.id) === bp.name;
+      if (sameName && (!ver || !isNewer(ver, cur))) continue;
     }
     try {
       onProgress?.("正在安装 " + bp.name + "…");
