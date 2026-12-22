@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
 
 const ANNOUNCEMENT_URL = "https://658666.xyz/pub/announcement.json";
-const SEEN_KEY = "hghub.announcement.seen";
 
 type Announcement = { enabled?: boolean; title?: string; content?: string; updatedAt?: number };
 
-/** 启动时拉取公告，有启用且未看过的新公告就弹窗 */
+/** 启动时拉取公告，启用且内容非空就每次启动都弹窗 */
 export default function AnnouncementPopup() {
   const [ann, setAnn] = useState<Announcement | null>(null);
 
@@ -18,10 +17,6 @@ export default function AnnouncementPopup() {
         if (!res.ok) return;
         const data = (await res.json()) as Announcement;
         if (!data || !data.enabled || !data.content || !data.content.trim()) return;
-        const stamp = String(data.updatedAt || data.content);
-        let seen = "";
-        try { seen = localStorage.getItem(SEEN_KEY) || ""; } catch { /* ignore */ }
-        if (seen === stamp) return;
         setAnn(data);
       } catch {
         /* 公告拉取失败不打扰用户 */
@@ -34,10 +29,7 @@ export default function AnnouncementPopup() {
 
   if (!ann) return null;
 
-  const dismiss = () => {
-    try { localStorage.setItem(SEEN_KEY, String(ann.updatedAt || ann.content || "")); } catch { /* ignore */ }
-    setAnn(null);
-  };
+  const dismiss = () => setAnn(null);
 
   return (
     <div className="fixed inset-0 z-[10000] flex items-center justify-center" style={{ background: "rgba(0,0,0,.6)" }}
