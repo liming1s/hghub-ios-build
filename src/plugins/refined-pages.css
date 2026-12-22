@@ -583,3 +583,12 @@
 html[data-legacy-flex-gap] [data-card-columns] .hpp-category-page .hpp-preview-strip>*+* {margin-left:14px}
 .hpp-library-page .history-selection {display:flex;align-items:center;gap:8px;padding:8px 0;font-size:12px;cursor:pointer}
 .hpp-library-page .history-selection input {width:18px;height:18px;flex-shrink:0;accent-color:var(--p-primary)}
+
+
+/* 分类片源：网络需求色块 + 展开（每行 5 个） */
+.net-dot { display:inline-block; width:8px; height:8px; border-radius:50%; flex:0 0 8px; margin:0 4px 0 2px; vertical-align:middle; }
+.refined-page .hpp-provider-tabs.expanded { flex-wrap:wrap; overflow:visible; align-content:flex-start; row-gap:8px; }
+.refined-page .hpp-provider-tabs.expanded>button { flex:0 0 calc((100% - 32px)/5); max-width:calc((100% - 32px)/5); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:7px 6px; }
+.refined-page .hpp-provider-tabs.expanded>button .category-source-glyph { display:none; }
+.refined-page .category-expand-toggle { flex-shrink:0; padding:7px 10px; border-radius:var(--r-sm); font-size:12px; background:var(--p-s2); color:var(--p-primary); border:1px solid var(--surface-border); }
+.refined-mobile.hpp-category-page>.category-expand-toggle { display:block; margin:0 16px 8px auto; min-height:30px; }

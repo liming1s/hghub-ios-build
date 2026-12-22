@@ -10,6 +10,7 @@ import { mergeSearch, type SearchHit } from "./searchModel";
 import { PageLoadMore, usePagedPlugin } from "./usePagedPlugin";
 import SearchPosters from "./SearchPosters";
 import { SourceTagAssignmentDialog } from "./SourceTagEditor";
+import { NET_COLOR, NET_LABEL, networkLevelOf } from "./pluginNetwork";
 import { CAT_ICONS, IGrid, IChevR, IBack, ISearch, IClose, ISettings, IFireF } from "../icons";
 
 // Cache fulfilled metadata only. A view owns its in-flight request and may cancel it.
@@ -74,8 +75,9 @@ export function PluginCategory({open,manage,openContent}:{open:OpenMedia;manage:
 }
 function CategorySourceTabs({plugins,selectedId,select}:{plugins:InstalledPlugin[];selectedId?:string;select:(id:string)=>void}) {
   const strip=useRef<HTMLElement>(null), [edges,setEdges]=useState({left:false,right:false});
+  const [expanded,setExpanded]=useState(false);
   useEffect(()=>{
-    if(isMobile)return;
+    if(isMobile||expanded)return;
     const el=strip.current!;
     const measure=()=>setEdges({left:el.scrollLeft>1,right:el.scrollLeft+el.clientWidth<el.scrollWidth-1});
     const wheel=(event:WheelEvent)=>{
@@ -87,12 +89,13 @@ function CategorySourceTabs({plugins,selectedId,select}:{plugins:InstalledPlugin
     observer.observe(el);for(const child of el.children)observer.observe(child);
     el.addEventListener("scroll",measure);el.addEventListener("wheel",wheel,{passive:false});measure();
     return()=>{observer.disconnect();el.removeEventListener("scroll",measure);el.removeEventListener("wheel",wheel);};
-  },[plugins.map(p=>p.meta.id).join("|")]);
-  useEffect(()=>{strip.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({block:"nearest",inline:"nearest"});},[selectedId]);
-  const nav=<nav ref={strip} className="hpp-provider-tabs" aria-label="分类片源">{plugins.map(p=><button aria-label={p.meta.name} aria-pressed={selectedId===p.meta.id} className={selectedId===p.meta.id?"selected":""} key={p.meta.id} onClick={()=>select(p.meta.id)}><span className="category-source-glyph" aria-hidden="true">{p.meta.name.slice(0,1)}</span>{p.meta.name}</button>)}</nav>;
-  if(isMobile)return nav;
+  },[plugins.map(p=>p.meta.id).join("|"),expanded]);
+  useEffect(()=>{strip.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({block:"nearest",inline:"nearest"});},[selectedId,expanded]);
+  const nav=<nav ref={strip} className={"hpp-provider-tabs"+(expanded?" expanded":"")} aria-label="分类片源">{plugins.map(p=>{const level=networkLevelOf(p.meta);return <button aria-label={p.meta.name} title={NET_LABEL[level]+" · "+p.meta.name} aria-pressed={selectedId===p.meta.id} className={selectedId===p.meta.id?"selected":""} key={p.meta.id} onClick={()=>select(p.meta.id)}><span className="category-source-glyph" aria-hidden="true">{p.meta.name.slice(0,1)}</span><span className="net-dot" style={{background:NET_COLOR[level]}} aria-hidden="true"/>{p.meta.name}</button>})}</nav>;
+  const toggle=plugins.length>5?<button type="button" className="category-expand-toggle" aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>{expanded?"收起":"展开"}</button>:null;
+  if(isMobile)return <>{nav}{toggle}</>;
   const move=(direction:number)=>strip.current!.scrollBy({left:direction*strip.current!.clientWidth*.8,behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
-  return <div className="category-source-bar" data-overflow={edges.left||edges.right}><button className="category-scroll-arrow" aria-label="向前滚动片源" disabled={!edges.left} onClick={()=>move(-1)}><IBack size={18}/></button>{nav}<button className="category-scroll-arrow" aria-label="向后滚动片源" disabled={!edges.right} onClick={()=>move(1)}><IChevR size={18}/></button></div>;
+  return <div className="category-source-bar" data-overflow={expanded?"false":(edges.left||edges.right)}>{!expanded&&<button className="category-scroll-arrow" aria-label="向前滚动片源" disabled={!edges.left} onClick={()=>move(-1)}><IBack size={18}/></button>}{nav}{!expanded&&<button className="category-scroll-arrow" aria-label="向后滚动片源" disabled={!edges.right} onClick={()=>move(1)}><IChevR size={18}/></button>}{toggle}</div>;
 }
 function CategoryOverview({plugin,open}:{plugin:InstalledPlugin;open:OpenMedia}) {
   const request=usePluginRequests(),[tree,setTree]=useState<Category[]>([]),[selected,setSelected]=useState<Category|null>(null),[error,setError]=useState(""),[busy,setBusy]=useState(true),[attempt,setAttempt]=useState(0);

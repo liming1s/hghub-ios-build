@@ -139,6 +139,14 @@ async function ensureBuiltinPlugins(onProgress?: (s: string) => void): Promise<v
       console.warn("[builtin] 导入失败:", bp.name, e);
     }
   }
+
+  const builtinIds = new Set(BUILTIN_PLUGINS.map((p) => p.id));
+  for (const p of installed) {
+    const id = p && p.meta && p.meta.id;
+    if (id && /\.bak\d+$/.test(id) && !builtinIds.has(id)) {
+      try { await pluginCommand("remove", { id }); } catch (e) { console.warn("[builtin] 清理旧重复插件失败:", id, e); }
+    }
+  }
 }
 
 export default function LicenseGate({ children }: { children: React.ReactNode }) {
