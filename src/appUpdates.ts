@@ -1,5 +1,6 @@
 // 应用更新检查：读取服务器上的 version.json
 const UPDATE_URL = "https://658666.xyz/pub/version.json";
+import { platform } from "./environment";
 
 export type AppRelease = { tag: string; url: string; available: boolean; notes?: string };
 
@@ -59,7 +60,7 @@ export async function checkAppUpdate(currentVersion: string, signal: AbortSignal
   const available = compareVersions(tag, currentVersion) > 0;
   return {
     tag,
-    url: data.url,
+    url: platform === "ios" && typeof data.iosUrl === "string" && data.iosUrl ? data.iosUrl : data.url,
     available,
     notes: typeof data.notes === "string" ? data.notes : undefined,
   };
