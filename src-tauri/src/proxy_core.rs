@@ -325,15 +325,15 @@ mod ios {
 
     fn lib() -> Option<&'static Lib> {
         LIB.get_or_init(|| {
-            let start = ["GoIosproxyStart", "GoIosProxyStart", "GoIOSProxyStart"]
+            let start = ["IosproxyStart", "GoIosproxyStart", "GoIosProxyStart", "GoIOSProxyStart"]
                 .iter()
                 .find_map(|n| symbol(n))
                 .map(|p| unsafe { std::mem::transmute::<*mut c_void, StartFn>(p) })?;
-            let stop = ["GoIosproxyStop", "GoIosProxyStop", "GoIOSProxyStop"]
+            let stop = ["IosproxyStop", "GoIosproxyStop", "GoIosProxyStop", "GoIOSProxyStop"]
                 .iter()
                 .find_map(|n| symbol(n))
                 .map(|p| unsafe { std::mem::transmute::<*mut c_void, StopFn>(p) })?;
-            let running = ["GoIosproxyRunning", "GoIosProxyRunning", "GoIOSProxyRunning"]
+            let running = ["IosproxyRunning", "GoIosproxyRunning", "GoIosProxyRunning", "GoIOSProxyRunning"]
                 .iter()
                 .find_map(|n| symbol(n))
                 .map(|p| unsafe { std::mem::transmute::<*mut c_void, RunningFn>(p) })?;
