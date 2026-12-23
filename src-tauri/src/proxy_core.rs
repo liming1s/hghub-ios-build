@@ -291,9 +291,11 @@ mod native {
 #[cfg(target_os = "ios")]
 mod ios {
     use super::*;
+    use serde_json::{json, Value};
     use std::ffi::{c_char, c_void, CString};
     use std::path::PathBuf;
     use std::sync::OnceLock;
+    use std::time::{Duration, Instant};
 
     const RTLD_DEFAULT: *mut c_void = -2isize as *mut c_void;
 
