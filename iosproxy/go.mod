@@ -1,4 +1,4 @@
-﻿module hghub/iosproxy
+module hghub/iosproxy
 
 go 1.26.0
 
