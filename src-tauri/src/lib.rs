@@ -4,6 +4,7 @@ mod logging;
 mod macos_titlebar;
 mod network_policy;
 mod plugins;
+mod proxy_core;
 #[cfg(desktop)]
 mod window_state;
 #[cfg(target_os = "windows")]
@@ -65,6 +66,7 @@ pub fn run() {
             network_policy::bind_security(&dir);
             hghub_hpp::proxy::bind(&dir);
             app.manage(plugins::PluginHost::new(dir.join("hpp")));
+            app.manage(proxy_core::ProxyCore::default());
             // The WebView registers its playback capabilities before the first
             // plugin command; eager initialization would expose an incorrect env.
             #[cfg(target_os = "macos")]
@@ -89,7 +91,12 @@ pub fn run() {
             commands::set_orientation,
             commands::debug_log,
             commands::open_url,
-            commands::open_external_media
+            commands::open_external_media,
+            proxy_core::proxy_core_start,
+            proxy_core::proxy_core_stop,
+            proxy_core::proxy_core_status,
+            proxy_core::proxy_core_fetch_subscription,
+            proxy_core::proxy_core_test
         ])
         .build(tauri::generate_context!())
         .expect("error while building HGhub")

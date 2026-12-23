@@ -413,19 +413,28 @@ impl Network {
         if let Some((_, client)) = pools.get(&key) {
             return Ok(client.clone());
         }
-        let addrs = tokio::select! {
-            _ = cancel.cancelled() => return Err(PluginError::cancelled()),
-            value = network_policy::resolve_target(target, strict) => value.map_err(|e| PluginError::new("NETWORK", e))?,
+        let proxy_cfg = crate::proxy::snapshot();
+        // 走自定义代理（本地线路内核）时由代理端做域名解析，避免本地 DNS 被污染导致解析失败
+        let proxied = matches!(proxy_cfg.mode, crate::proxy::Mode::Custom) && !proxy_cfg.url.is_empty();
+        let addrs = if proxied {
+            Vec::new()
+        } else {
+            tokio::select! {
+                _ = cancel.cancelled() => return Err(PluginError::cancelled()),
+                value = network_policy::resolve_target(target, strict) => value.map_err(|e| PluginError::new("NETWORK", e))?,
+            }
         };
-        let builder = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .referer(false)
             .connect_timeout(Duration::from_secs(10))
             .pool_idle_timeout(Duration::from_secs(45))
             .pool_max_idle_per_host(6)
-            .user_agent("HGhub/HPP-dev")
-            .resolve_to_addrs(target.host_str().unwrap(), &addrs);
-        let client = crate::proxy::configure(builder, &crate::proxy::snapshot())
+            .user_agent("HGhub/HPP-dev");
+        if !addrs.is_empty() {
+            builder = builder.resolve_to_addrs(target.host_str().unwrap(), &addrs);
+        }
+        let client = crate::proxy::configure(builder, &proxy_cfg)
             .map_err(|e| PluginError::new("NETWORK", e))?
             .build()
             .map_err(|_| PluginError::new("NETWORK", "无法创建 HTTP 客户端"))?;

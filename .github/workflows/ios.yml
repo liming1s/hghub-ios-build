@@ -35,6 +35,27 @@ jobs:
       - name: Rust iOS target
         run: rustup target add aarch64-apple-ios
 
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: false
+
+      - name: Build sing-box iOS library
+        run: |
+          set -e
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          go version
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          cd iosproxy
+          go mod tidy
+          gomobile bind -target=ios -libname=ProxyCore -iosversion=15.0 -tags "with_quic,with_utls" -o ../ProxyCore.xcframework .
+          echo "== xcframework =="
+          find ../ProxyCore.xcframework -maxdepth 3 | head -30
+          echo "== exported funcs =="
+          for f in ../ProxyCore.xcframework/ios-arm64/ProxyCore.framework/Headers/*.h; do echo "-- $f"; grep -n "GoIosproxy\|FOUNDATION_EXPORT BOOL\|FOUNDATION_EXPORT void" "$f" | head -30; done || true
+
       - name: Install xcodegen and cocoapods
         run: |
           brew install xcodegen cocoapods 2>&1 | tail -5
@@ -96,6 +117,12 @@ jobs:
           echo "swift compat lib: $SWIFT_LIB"
           EXTRA_LDFLAGS=""
           if [ -n "$SWIFT_LIB" ]; then EXTRA_LDFLAGS="-L$(dirname "$SWIFT_LIB")"; fi
+          FW_BIN=$(find "$PWD/../ProxyCore.xcframework" -path '*ios-arm64*ProxyCore.framework/ProxyCore' -type f | head -1)
+          echo "proxycore bin: $FW_BIN"
+          if [ -n "$FW_BIN" ]; then
+            FW_DIR=$(dirname "$(dirname "$FW_BIN")")
+            EXTRA_LDFLAGS="$EXTRA_LDFLAGS -F$FW_DIR -Wl,-force_load,$FW_BIN -lresolv"
+          fi
           echo "extra ldflags: $EXTRA_LDFLAGS"
           cd src-tauri/gen/apple
           PROJ=$(ls -d *.xcodeproj | head -1)
@@ -111,6 +138,8 @@ jobs:
           echo "app: $APP"
           test -f "$APP/Info.plist"
           test -f "$APP/HGhub" || ls -la "$APP"
+          echo "== check Go symbols in app =="
+          nm -gU "$APP/HGhub" 2>/dev/null | grep -E "GoIosproxy" | head -10 || true
           rm -rf "$PWD/../ipa"
           mkdir -p "$PWD/../ipa/Payload"
           cp -R "$APP" "$PWD/../ipa/Payload/"

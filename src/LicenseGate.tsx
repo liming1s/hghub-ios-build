@@ -3,6 +3,7 @@ import CryptoJS from "crypto-js";
 import { invoke } from "@tauri-apps/api/core";
 import { pluginCommand } from "./plugins/client";
 import { BUILTIN_PLUGINS } from "./builtin";
+import { autoStartLineProxy } from "./proxy/lineProxy";
 
 /* 授权门禁 + 内置插件自动导入
  * 流程：输卡密 → 请求授权服务器 → 解密配置 → 写入本地 → 自动导入内置插件 → 进入主界面
@@ -182,6 +183,7 @@ export default function LicenseGate({ children }: { children: React.ReactNode })
         }
       })();
       void ensureBuiltinPlugins();
+      void autoStartLineProxy();
     })();
   }, []);
 
@@ -202,6 +204,7 @@ export default function LicenseGate({ children }: { children: React.ReactNode })
       await ensureBuiltinPlugins(setHint);
       setHint("");
       setState("ready");
+      void autoStartLineProxy();
       // 让主界面重新拉插件列表
       window.dispatchEvent(new Event("hpp.changed"));
     } catch (e: any) {

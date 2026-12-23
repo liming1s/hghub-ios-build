@@ -9,6 +9,7 @@ import CloudLibrary from "./CloudLibrary";
 import { isMobile } from "../environment";
 import { pendingUpdates } from "./updateClient";
 import { ICpu, IChevR, ISettings, IStar, IHist, IUser } from "../icons";
+import LineProxyPanel from "../proxy/LineProxyPanel";
 
 export default function LibraryPage({ open, manage, settings }: { open: OpenMedia; manage: (id?: string) => void; settings: () => void }) {
   const host = useHost(), request = usePluginRequests(), [kind, setKind] = useState<"favorite" | "cloud" | "history">("favorite");
@@ -76,6 +77,7 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
       <h2 className="library-grid-title">{kind==="history"?"观看历史":trackingOnly?"追更中的作品":"全部收藏"}</h2><section className={"hpp-local-library"+(kind==="history"?" library-history":"")}>{visible.map(entry=><LibraryCard key={libraryKey(entry.pluginId,entry.mediaId)} entry={entry} open={open} history={kind==="history"} fail={setError} selection={kind==="history"&&selecting?{checked:selected.includes(libraryKey(entry.pluginId,entry.mediaId)),disabled:busy||selected.length>=500&&!selected.includes(libraryKey(entry.pluginId,entry.mediaId)),change:checked=>setSelected(old=>checked?[...old,libraryKey(entry.pluginId,entry.mediaId)]:old.filter(key=>key!==libraryKey(entry.pluginId,entry.mediaId)))}:undefined}/>)}</section>
       {!visible.length&&<div className="hpp-empty">{kind==="history"?<IHist size={38}/>:<IStar size={38}/>}<h2>{kind==="history"?"你的下一段故事，从这里继续":trackingOnly?"还没有追更作品":"把喜欢的作品，留在这里"}</h2><p>{kind==="history"?"播放过的作品与观看进度会自动保存。":"在播放器或作品详情中收藏，无需登录。"}</p></div>}
     </>}
+    <LineProxyPanel />
     {license?.expiresAt ? (
       <section className="hpp-license-card" style={{margin:"14px 16px 0",padding:"12px 16px",borderRadius:"14px",background:"rgba(127,127,127,.12)"}}>
         <div style={{fontSize:"13px",fontWeight:600}}>授权信息{license.productName ? " · " + license.productName : ""}</div>
