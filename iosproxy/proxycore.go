@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"sync"
 
+	_ "github.com/sagernet/gomobile"
+
 	"github.com/sagernet/sing-box"
 	"github.com/sagernet/sing-box/include"
 	"github.com/sagernet/sing-box/option"
