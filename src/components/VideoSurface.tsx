@@ -71,7 +71,15 @@ export default forwardRef<VideoHandle, Props>(function VideoSurface(props, forwa
     v.muted=p.muted;v.volume=p.volume;v.playbackRate=p.rate;
     v.addEventListener("loadedmetadata",metadata);v.addEventListener("error",fail);v.addEventListener("playing",playing);v.addEventListener("pause",paused);v.addEventListener("ended",finish);v.addEventListener("timeupdate",timeUpdate);v.addEventListener("seeked",seeked);document.addEventListener("visibilitychange",visibility);
     if(p.media.format==="hls"&&hlsPlaybackPath(v)==="mse"){
-      const engine=new Hls({enableWorker:true,workerPath,autoStartLoad:p.active&&!document.hidden,startPosition:Math.max(0,p.position),backBufferLength:30,interstitialsController:undefined,contentSteeringController:undefined,enableInterstitialPlayback:false});
+      const engine=new Hls({enableWorker:true,workerPath,autoStartLoad:p.active&&!document.hidden,startPosition:Math.max(0,p.position),backBufferLength:60,capLevelToPlayerSize:false,interstitialsController:undefined,contentSteeringController:undefined,enableInterstitialPlayback:false});
+      // 默认用多码率里最高的一档（清晰度优先），避免默认从低码率起步
+      engine.on(Hls.Events.MANIFEST_PARSED,()=>{
+        const levels=engine.levels||[];
+        if(!levels.length)return;
+        let best=0,bestScore=-1;
+        levels.forEach((lv,i)=>{const score=(lv.height||0)*1000000+(lv.bitrate||0);if(score>bestScore){bestScore=score;best=i;}});
+        try{engine.currentLevel=best;}catch{}
+      });
       hls.current=engine;engine.loadSource(p.media.url);engine.attachMedia(v);
       engine.on(Hls.Events.ERROR,(_,data)=>{if(data.fatal)fail();});
     }else v.src=p.media.url;

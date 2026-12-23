@@ -10,6 +10,7 @@ import { useHost } from "../plugins/HostContext";
 import { isMobile } from "../environment";
 import { registerBackHandler } from "../back";
 import { movedBefore } from "../plugins/HomeArrangement";
+import { groupSameNames } from "../plugins/nameGroups";
 import { NET_COLOR, NET_LABEL, networkLevelOf } from "../plugins/pluginNetwork";
 const statuses: Record<InstalledPlugin["status"], string> = { ready: "已就绪", unloaded: "待加载", failed: "运行失败", incompatible: "不兼容", disabled: "已停用" };
 function ErrorMessage({ error }: { error: string }) { return error ? <div className="hpp-error" role="alert">{error}</div> : null; }
@@ -36,10 +37,10 @@ function PluginManagement({ plugins, reload, focusId = "", onBack }: { plugins: 
   const [managingTags, setManagingTags] = useState(false);
   const closeTags = useCallback(() => setManagingTags(false), []);
   const [kindFilter,setKindFilter]=useState("all");
-  const orderedPlugins = useMemo(() => [...plugins].sort((a,b) => {
+  const orderedPlugins = useMemo(() => groupSameNames([...plugins].sort((a,b) => {
     const ai=prefs.order.indexOf(a.meta.id), bi=prefs.order.indexOf(b.meta.id);
     return (ai<0?Number.MAX_SAFE_INTEGER:ai)-(bi<0?Number.MAX_SAFE_INTEGER:bi);
-  }), [plugins,prefs.order]);
+  }), p => p.meta.name), [plugins,prefs.order]);
   const orderIds = (kind: "source" | "resolver") => installedPlugins
     .filter(p => (p.meta.kind === "resolver" ? "resolver" : "source") === kind)
     .map(p => p.meta.id)

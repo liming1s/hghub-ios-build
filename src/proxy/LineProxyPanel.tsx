@@ -4,8 +4,12 @@ import { pluginError } from "../plugins/client";
 import { parseSubscription, type AirportNode } from "./airport";
 import { loadLineSaved, saveLineSaved, startLineProxy, stopLineProxy, testLineProxy, type LineTest } from "./lineProxy";
 
-const DEFAULT_SUB = "https://7777699.xyz/api/v1/owo?OwO=19f5ea820dafa3a94cf7b77d34892dd4";
-const TEST_PORTS = [7891, 7892, 7893];
+const SUB_PRESETS = [
+  { name: "机场①", url: "https://7777699.xyz/api/v1/owo?OwO=19f5ea820dafa3a94cf7b77d34892dd4" },
+  { name: "机场②", url: "https://dasho.xn--cp3a08l.com/api/v1/pq/15c2f03ede1303e0821b0afd62abc8ba" },
+];
+const DEFAULT_SUB = SUB_PRESETS[0].url;
+const TEST_PORTS = [7891, 7892];
 
 const btn = {
   padding: "7px 12px",
@@ -22,6 +26,23 @@ type CoreStatus = { alive: boolean; portOpen: boolean; log: string };
 
 export default function LineProxyPanel() {
   const initial = loadLineSaved();
+  const [presets, setPresets] = useState(SUB_PRESETS);
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      try {
+        const text = await invoke<string>("proxy_core_fetch_subscription", { url: "https://658666.xyz/pub/subs.json" });
+        const arr = JSON.parse(text);
+        if (Array.isArray(arr)) {
+          const list = arr
+            .filter((x: any) => x && typeof x.url === "string" && /^https?:\/\//i.test(x.url))
+            .map((x: any) => ({ name: String(x.name || "订阅"), url: String(x.url) }));
+          if (live && list.length) setPresets(list);
+        }
+      } catch { /* 拉取失败用内置预设 */ }
+    })();
+    return () => { live = false; };
+  }, []);
   const [url, setUrl] = useState(initial?.url || DEFAULT_SUB);
   const [nodes, setNodes] = useState<AirportNode[]>(initial?.nodes || []);
   const [selected, setSelected] = useState<number>(initial?.selected || 0);
@@ -57,6 +78,12 @@ export default function LineProxyPanel() {
     const timer = window.setInterval(() => void refresh(), 5000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (presets.length && !presets.some((p) => p.url === url)) {
+      setUrl(presets[0].url);
+    }
+  }, [presets, url]);
 
   const persist = (next: Partial<{ url: string; nodes: AirportNode[]; selected: number; enabled: boolean; results: Record<string, LineTest> }>) => {
     saveLineSaved({
@@ -205,17 +232,27 @@ export default function LineProxyPanel() {
         <span style={{ fontSize: "11px", opacity: 0.6 }}>{nodes.length ? nodes.length + " 个节点" : ""}</span>
       </div>
 
+      <div style={{ display: "flex", gap: "6px", marginTop: "8px", flexWrap: "wrap", alignItems: "center" }}>
+        {presets.map(p => (
+          <button key={p.url} type="button" disabled={busy !== ""} onClick={() => setUrl(p.url)}
+            style={{ ...btn, padding: "4px 10px", fontSize: "11px", ...(url === p.url ? { color: "#3b82f6", borderColor: "#3b82f6" } : {}) }}>
+            {p.name}
+          </button>
+        ))}
+        <span style={{ fontSize: "11px", opacity: 0.55 }}>选一个订阅，再点「拉取节点」</span>
+      </div>
       <div style={{ display: "flex", gap: "6px", marginTop: "8px" }}>
-        <input
-          aria-label="订阅链接"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="机场订阅链接"
+        <div
+          aria-label="当前订阅"
           style={{
             flex: 1, minWidth: 0, fontSize: "12px", padding: "7px 9px", borderRadius: "10px",
-            border: "1px solid rgba(127,127,127,.3)", background: "transparent", color: "inherit",
-          }}
-        />
+            border: "1px solid rgba(127,127,127,.3)", opacity: 0.75,
+            userSelect: "none", WebkitUserSelect: "none", pointerEvents: "none",
+            overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+          } as React.CSSProperties}
+        >
+          已选订阅：{presets.find((p) => p.url === url)?.name || "未选择"}
+        </div>
         <button type="button" style={btn} disabled={busy !== ""} onClick={() => void fetchNodes()}>
           {busy === "fetch" ? "拉取中…" : "拉取节点"}
         </button>

@@ -318,7 +318,16 @@ export function buildOutbound(n: AirportNode): any {
 export function buildSingBoxConfig(n: AirportNode, port: number = PROXY_PORT): any {
   return {
     log: { level: "warn", timestamp: true },
+    // 安卓上的 sing-box 子进程解析域名会失败（读不到系统 DNS），这里统一走阿里 DoH（IP 直连，无需域名解析）
+    dns: {
+      servers: [
+        { type: "https", tag: "doh-ali", server: "223.5.5.5", server_port: 443, path: "/dns-query" },
+        { type: "udp", tag: "udp-ali", server: "223.5.5.5", server_port: 53 },
+      ],
+      final: "doh-ali",
+    },
     inbounds: [{ type: "mixed", tag: "mixed-in", listen: "127.0.0.1", listen_port: port }],
     outbounds: [buildOutbound(n)],
+    route: { final: "proxy", default_domain_resolver: "doh-ali" },
   };
 }

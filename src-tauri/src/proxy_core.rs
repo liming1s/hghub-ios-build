@@ -431,7 +431,7 @@ mod ios {
             stop_core(port);
             return Ok(json!({"ok": false, "error": e}));
         }
-        if !wait_port(port, Duration::from_secs(6)).await {
+        if !wait_port(port, Duration::from_secs(8)).await {
             let tail = read_error(port);
             stop_core(port);
             return Ok(json!({"ok": false, "error": format!("内核启动超时：{tail}")}));
@@ -444,11 +444,27 @@ mod ios {
 
 /* ================================ shared ================================= */
 
+fn error_chain(err: &dyn std::error::Error) -> String {
+    let mut parts = vec![err.to_string()];
+    let mut cur = err.source();
+    let mut depth = 0;
+    while let Some(e) = cur {
+        parts.push(e.to_string());
+        cur = e.source();
+        depth += 1;
+        if depth > 6 {
+            break;
+        }
+    }
+    parts.join(" | ")
+}
+
 async fn probe_through_socks(port: u16) -> Value {
     let proxy_url = format!("socks5h://127.0.0.1:{port}");
+    // 第二个用 http，避免只看 TLS 层失败；节点只要能把流量送出去就算可用
     let targets = [
+        "http://cp.cloudflare.com/generate_204",
         "https://www.gstatic.com/generate_204",
-        "https://cp.cloudflare.com/generate_204",
     ];
     let mut result = json!({"ok": false, "ms": Value::Null, "error": "连接测试超时"});
     for target in targets {
@@ -460,7 +476,8 @@ async fn probe_through_socks(port: u16) -> Value {
         let client = match reqwest::Client::builder()
             .no_proxy()
             .proxy(proxy)
-            .timeout(Duration::from_secs(6))
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(8))
             .user_agent("HGhub/line-test")
             .build()
         {
@@ -482,7 +499,7 @@ async fn probe_through_socks(port: u16) -> Value {
                 result = json!({"ok": false, "ms": Value::Null, "status": status, "error": format!("目标返回 HTTP {status}")});
             }
             Err(e) => {
-                result = json!({"ok": false, "ms": Value::Null, "error": format!("{e}")});
+                result = json!({"ok": false, "ms": Value::Null, "error": error_chain(&e)});
             }
         }
     }
