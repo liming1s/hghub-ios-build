@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-ios:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - name: Checkout
@@ -100,7 +100,9 @@ jobs:
                   out.append(indent + '- script: echo prebuilt rust lib')
               else:
                   out.append(line)
-          p.write_text('\n'.join(out) + '\n')
+          p.write_text('
+'.join(out) + '
+')
           PYEOF
           cd src-tauri/gen/apple
           xcodegen generate
@@ -129,11 +131,7 @@ jobs:
           xcodebuild -list -project "$PROJ" -json > /tmp/list.json
           SCHEME=$(python3 -c "import json; d=json.load(open('/tmp/list.json')); print(d['project']['schemes'][0])")
           echo "project=$PROJ scheme=$SCHEME"
-          xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration release -sdk iphoneos \
-            -derivedDataPath "$PWD/../build-ios" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
-            OTHER_LDFLAGS="$EXTRA_LDFLAGS" \
-            build 2>&1 | tee /tmp/xcodebuild.log
+          xcodebuild -project "$PROJ" -scheme "$SCHEME" -configuration release -sdk iphoneos             -derivedDataPath "$PWD/../build-ios"             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM=""             OTHER_LDFLAGS="$EXTRA_LDFLAGS"             build 2>&1 | tee /tmp/xcodebuild.log
           APP=$(find "$PWD/../build-ios/Build/Products" -maxdepth 2 -name '*.app' | head -1)
           echo "app: $APP"
           test -f "$APP/Info.plist"
