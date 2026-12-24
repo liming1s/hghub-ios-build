@@ -117,11 +117,18 @@ jobs:
           echo "swift compat lib: $SWIFT_LIB"
           EXTRA_LDFLAGS=""
           if [ -n "$SWIFT_LIB" ]; then EXTRA_LDFLAGS="-L$(dirname "$SWIFT_LIB")"; fi
-          FW_BIN=$(find "$PWD/ProxyCore.xcframework" -path '*ios-arm64*ProxyCore.framework/ProxyCore' -type f | head -1)
+          FW_BIN="$PWD/ProxyCore.xcframework/ios-arm64/ProxyCore.framework/ProxyCore"
           echo "proxycore bin: $FW_BIN"
-          if [ -n "$FW_BIN" ]; then
+          if [ ! -f "$FW_BIN" ]; then
+            FW_BIN=$(find "$PWD/ProxyCore.xcframework" -type f -name ProxyCore | grep 'ios-arm64/' | head -1)
+          fi
+          echo "proxycore bin resolved: $FW_BIN"
+          if [ -n "$FW_BIN" ] && [ -f "$FW_BIN" ]; then
             FW_DIR=$(dirname "$(dirname "$FW_BIN")")
             EXTRA_LDFLAGS="$EXTRA_LDFLAGS -F$FW_DIR -Wl,-force_load,$FW_BIN -lresolv"
+          else
+            echo "ERROR: ProxyCore framework binary not found"
+            exit 1
           fi
           echo "extra ldflags: $EXTRA_LDFLAGS"
           cd src-tauri/gen/apple
