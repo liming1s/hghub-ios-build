@@ -125,7 +125,10 @@ jobs:
           echo "proxycore bin resolved: $FW_BIN"
           if [ -n "$FW_BIN" ] && [ -f "$FW_BIN" ]; then
             FW_DIR=$(dirname "$(dirname "$FW_BIN")")
-            EXTRA_LDFLAGS="$EXTRA_LDFLAGS -F$FW_DIR -Wl,-force_load,$FW_BIN -lresolv"
+            echo "== Iosproxy symbols in framework archive =="
+            nm -g "$FW_BIN" 2>/dev/null | grep -i Iosproxy | head -10 || true
+            # -u 强制链接器保留这三个符号：Rust 侧用 dlsym 按名字查找，链接器看不到引用会 dead strip 掉
+            EXTRA_LDFLAGS="$EXTRA_LDFLAGS -F$FW_DIR -Wl,-force_load,$FW_BIN -lresolv -Wl,-u,_IosproxyStart -Wl,-u,_IosproxyStop -Wl,-u,_IosproxyRunning"
           else
             echo "ERROR: ProxyCore framework binary not found"
             exit 1

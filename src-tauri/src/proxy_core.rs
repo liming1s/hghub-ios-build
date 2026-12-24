@@ -292,16 +292,54 @@ mod native {
 mod ios {
     use super::*;
     use serde_json::{json, Value};
-    use std::ffi::c_void;
+    use std::ffi::{c_char, c_void, CString};
     use std::path::PathBuf;
+    use std::sync::OnceLock;
     use std::time::{Duration, Instant};
 
-    // 直接引用 gomobile 导出的 C 函数（来自 ProxyCore.framework 静态库）。
-    // 用 extern 而不是 dlsym：链接器看到引用就不会在 dead strip 时把这三个符号裁掉。
+    const RTLD_DEFAULT: *mut c_void = -2isize as *mut c_void;
+
     extern "C" {
-        fn IosproxyStart(port: i32, error: *mut *mut c_void) -> bool;
-        fn IosproxyStop(port: i32);
-        fn IosproxyRunning(port: i32) -> bool;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+
+    type StartFn = unsafe extern "C" fn(i32, *mut *mut c_void) -> bool;
+    type StopFn = unsafe extern "C" fn(i32);
+    type RunningFn = unsafe extern "C" fn(i32) -> bool;
+
+    struct Lib {
+        start: StartFn,
+        stop: StopFn,
+        running: RunningFn,
+    }
+    unsafe impl Send for Lib {}
+    unsafe impl Sync for Lib {}
+
+    static LIB: OnceLock<Option<Lib>> = OnceLock::new();
+
+    fn symbol(name: &str) -> Option<*mut c_void> {
+        let c = CString::new(name).ok()?;
+        let p = unsafe { dlsym(RTLD_DEFAULT, c.as_ptr()) };
+        if p.is_null() { None } else { Some(p) }
+    }
+
+    fn lib() -> Option<&'static Lib> {
+        LIB.get_or_init(|| {
+            let start = ["IosproxyStart", "GoIosproxyStart", "GoIosProxyStart", "GoIOSProxyStart"]
+                .iter()
+                .find_map(|n| symbol(n))
+                .map(|p| unsafe { std::mem::transmute::<*mut c_void, StartFn>(p) })?;
+            let stop = ["IosproxyStop", "GoIosproxyStop", "GoIosProxyStop", "GoIOSProxyStop"]
+                .iter()
+                .find_map(|n| symbol(n))
+                .map(|p| unsafe { std::mem::transmute::<*mut c_void, StopFn>(p) })?;
+            let running = ["IosproxyRunning", "GoIosproxyRunning", "GoIosProxyRunning", "GoIOSProxyRunning"]
+                .iter()
+                .find_map(|n| symbol(n))
+                .map(|p| unsafe { std::mem::transmute::<*mut c_void, RunningFn>(p) })?;
+            Some(Lib { start, stop, running })
+        })
+        .as_ref()
     }
 
     fn config_path(port: u16) -> PathBuf {
@@ -325,8 +363,9 @@ mod ios {
     }
 
     fn start(port: u16) -> Result<(), String> {
+        let lib = lib().ok_or_else(|| "没有找到线路内核（ProxyCore 符号缺失）".to_string())?;
         let mut err: *mut c_void = std::ptr::null_mut();
-        let ok = unsafe { IosproxyStart(port as i32, &mut err) };
+        let ok = unsafe { (lib.start)(port as i32, &mut err) };
         if !ok {
             let msg = read_error(port);
             return Err(if msg.is_empty() { "线路内核启动失败".into() } else { msg });
@@ -335,13 +374,15 @@ mod ios {
     }
 
     fn stop_core(port: u16) {
-        unsafe { IosproxyStop(port as i32) };
+        if let Some(lib) = lib() {
+            unsafe { (lib.stop)(port as i32) };
+        }
         let _ = std::fs::remove_file(config_path(port));
         let _ = std::fs::remove_file(error_path(port));
     }
 
     fn running(port: u16) -> bool {
-        unsafe { IosproxyRunning(port as i32) }
+        lib().map(|l| unsafe { (l.running)(port as i32) }).unwrap_or(false)
     }
 
     async fn wait_port(port: u16, timeout: Duration) -> bool {
