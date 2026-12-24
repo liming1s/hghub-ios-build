@@ -6,10 +6,21 @@ export interface MediaCapabilities {
   formats: ("hls" | "progressive")[];
 }
 
+/** iPhone / iPad（含 iPadOS 桌面 UA、触摸屏 MacIntel） */
+export function isIOSDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  if (/iPhone|iPad|iPod/i.test(ua)) return true;
+  return navigator.platform === "MacIntel" && (navigator as unknown as { maxTouchPoints?: number }).maxTouchPoints! > 1;
+}
+
 // Use exactly the path VideoSurface selects, including Hls.js's preference for
 // ManagedMediaSource. OS decoder lists do not describe WebView playback.
 export function hlsPlaybackPath(video: HTMLVideoElement): "mse" | "native" | "unsupported" {
-  if (Hls.isSupported()) return "mse";
+  // iOS 的 WebKit 在本地加载的页面（tauri:// 自定义 scheme）里会拒绝 ManagedMediaSource，
+  // hls.js 的 isSupported() 虽然为 true，但 attach 后会直接致命失败（安卓无此问题）。
+  // 所以 iOS 一律走系统原生 HLS（AVPlayer）。
+  if (!isIOSDevice() && Hls.isSupported()) return "mse";
   return video.canPlayType("application/vnd.apple.mpegurl") || video.canPlayType("application/x-mpegURL")
     ? "native" : "unsupported";
 }
