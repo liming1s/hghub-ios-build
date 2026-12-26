@@ -1,12 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { pluginCommand } from "../plugins/client";
-import { buildMihomoConfig, mihomoNames, PROXY_URL, type AirportNode } from "./airport";
+import { buildMihomoConfig, mihomoNames, PROXY_PORT, PROXY_URL, type AirportNode } from "./airport";
 
 export const LINE_STORE = "hghub.lineProxy.v1";
 /** 测试用 mihomo 外部控制端口（与主线路的 9090 区分） */
-export const TEST_CONTROLLER_PORT = 7891;
+export const TEST_CONTROLLER_PORT = 19091;
 /** 主线路 mihomo 外部控制端口（延迟测试走它的 /proxies/{name}/delay） */
-export const CONTROLLER_PORT = 9090;
+export const CONTROLLER_PORT = 19090;
 
 export type LineTest = { ok: boolean; ms?: number | null; error?: string };
 
@@ -48,7 +48,7 @@ export function saveLineSaved(v: LineSaved): void {
 export function lineProxyConfig(nodes: AirportNode[], selected: number): string {
   const names = mihomoNames(nodes);
   const name = names[Math.min(Math.max(selected, 0), names.length - 1)] || "";
-  return buildMihomoConfig(nodes, name);
+  return buildMihomoConfig(nodes, name, PROXY_PORT, CONTROLLER_PORT);
 }
 
 export async function startLineProxy(nodes: AirportNode[], selected: number): Promise<void> {

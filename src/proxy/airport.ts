@@ -7,8 +7,8 @@ export type AirportNode = {
   opts: Record<string, any>;
 };
 
-export const PROXY_PORT = 7890;
-export const PROXY_URL = "socks5h://127.0.0.1:7890";
+export const PROXY_PORT = 17890;
+export const PROXY_URL = "socks5h://127.0.0.1:17890";
 
 const INFO_NAME = /剩余流量|距离下次重置|套餐到期|到期时间|过期时间|官网|流量重置/;
 const SUPPORTED = ["vless", "vmess", "trojan", "ss", "hysteria2"];
@@ -265,7 +265,7 @@ export function buildMihomoConfig(
   nodes: AirportNode[],
   selectedName?: string,
   mixedPort: number = PROXY_PORT,
-  controllerPort: number = 9090,
+  controllerPort: number = 19090,
 ): string {
   const names = mihomoNames(nodes);
   const proxies = nodes.map((n, i) => {
@@ -286,13 +286,18 @@ export function buildMihomoConfig(
     mode: "rule",
     "log-level": "warning",
     ipv6: false,
+    // 与 Clash / Clash Meta 默认一致：延迟去掉握手开销（否则显示值会 1~3 秒）
+    "unified-delay": true,
+    "tcp-concurrent": true,
     "external-controller": "127.0.0.1:" + controllerPort,
     dns: {
       enable: true,
       ipv6: false,
       "enhanced-mode": "redir-host",
-      "default-nameserver": ["223.5.5.5"],
-      nameserver: ["https://223.5.5.5/dns-query", "223.5.5.5"],
+      "use-hosts": true,
+      "default-nameserver": ["223.5.5.5", "119.29.29.29"],
+      nameserver: ["223.5.5.5", "119.29.29.29"],
+      "proxy-server-nameserver": ["223.5.5.5", "119.29.29.29"],
     },
     proxies,
     "proxy-groups": [{ name: "PROXY", type: "select", proxies: [...ordered, "DIRECT"] }],

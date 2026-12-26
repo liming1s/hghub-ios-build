@@ -20,9 +20,9 @@ use std::sync::Mutex;
 #[cfg(not(target_os = "ios"))]
 use tauri::Manager;
 
-pub const PROXY_PORT: u16 = 7890;
+pub const PROXY_PORT: u16 = 17890;
 /// mihomo 主线路的外部控制端口（写在生成的主线路配置里）
-pub const CONTROLLER_PORT: u16 = 9090;
+pub const CONTROLLER_PORT: u16 = 19090;
 /// 延迟测试地址：与 Clash / Clash Meta 默认 URLTest 目标一致
 const TEST_URL: &str = "http://www.gstatic.com/generate_204";
 const TEST_TIMEOUT_MS: u64 = 5000;
@@ -301,7 +301,9 @@ mod native {
 
         let start = Instant::now();
         loop {
-            if port_open_on(PROXY_PORT) {
+            let mixed_ok = port_open_on(PROXY_PORT);
+            let ctl_ok = port_open_on(CONTROLLER_PORT);
+            if mixed_ok && ctl_ok {
                 break;
             }
             {
@@ -314,9 +316,14 @@ mod native {
                     }
                 }
             }
+            let tail_now = log_tail(&dir, 1200);
+            if tail_now.contains("Start Mixed") && tail_now.contains("error") {
+                stop_child(state);
+                return Err(format!("线路内核端口被占用（{} 或 {} 可能与其它 VPN/代理 App 冲突），请关闭其它代理 App 后重试。日志：{}", PROXY_PORT, CONTROLLER_PORT, tail_now));
+            }
             if start.elapsed() > Duration::from_secs(10) {
                 stop_child(state);
-                return Err(format!("线路内核启动超时：{}", log_tail(&dir, 1200)));
+                return Err(format!("线路内核启动超时：{}", tail_now));
             }
             std::thread::sleep(Duration::from_millis(150));
         }
