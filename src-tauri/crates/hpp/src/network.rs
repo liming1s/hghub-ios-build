@@ -405,17 +405,20 @@ impl Network {
             strict,
             target.origin().ascii_serialization()
         );
+        let proxy_cfg = crate::proxy::snapshot();
+        // 走自定义代理（本地线路内核）时由代理端做域名解析，避免本地 DNS 被污染导致解析失败
+        let proxied = matches!(proxy_cfg.mode, crate::proxy::Mode::Custom) && !proxy_cfg.url.is_empty();
         let mut pools = tokio::select! {
             _ = cancel.cancelled() => return Err(PluginError::cancelled()),
             guard = self.clients.lock() => guard,
         };
-        pools.retain(|_, (created, _)| created.elapsed() < Duration::from_secs(60));
+        // 直连时 DNS 结果需要较快重新校验；走本地线路内核时连接复用是播放不卡顿的关键，
+        // 保留更久（代理代理解析域名，不存在 DNS 过期问题）。
+        let keep = if proxied { 1800 } else { 120 };
+        pools.retain(|_, (created, _)| created.elapsed() < Duration::from_secs(keep));
         if let Some((_, client)) = pools.get(&key) {
             return Ok(client.clone());
         }
-        let proxy_cfg = crate::proxy::snapshot();
-        // 走自定义代理（本地线路内核）时由代理端做域名解析，避免本地 DNS 被污染导致解析失败
-        let proxied = matches!(proxy_cfg.mode, crate::proxy::Mode::Custom) && !proxy_cfg.url.is_empty();
         let addrs = if proxied {
             Vec::new()
         } else {
@@ -428,8 +431,8 @@ impl Network {
             .redirect(reqwest::redirect::Policy::none())
             .referer(false)
             .connect_timeout(Duration::from_secs(10))
-            .pool_idle_timeout(Duration::from_secs(45))
-            .pool_max_idle_per_host(6)
+            .pool_idle_timeout(Duration::from_secs(120))
+            .pool_max_idle_per_host(16)
             .user_agent("HGhub/HPP-dev");
         if !addrs.is_empty() {
             builder = builder.resolve_to_addrs(target.host_str().unwrap(), &addrs);

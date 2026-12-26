@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { BrowseFrame, EmptySources, Notice, type OpenMedia } from "./BrowsePages";
 import { useHost, libraryKey, type LibraryEntry } from "./HostContext";
 import { onPluginAuthFailure, onPluginAuthSuccess, pluginCommand, pluginError, type InstalledPlugin } from "./client";
@@ -18,6 +19,21 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
   const [selecting, setSelecting] = useState(false), [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState(""), [busy, setBusy] = useState(false), [notice, setNotice] = useState("");
   const [license, setLicense] = useState<{ key?: string; expiresAt?: number; productName?: string } | null>(null);
+  // 售后客服文案：后台可编辑（服务器 /pub/support.json），回到 App 自动刷新
+  const [support, setSupport] = useState<{ title: string; subtitle: string }>({ title: "售后客服 QQ：2741625118", subtitle: "软件遇到问题以及续费请联系客服" });
+  useEffect(() => {
+    let live = true;
+    const loadSupport = async () => {
+      try {
+        const text = await invoke<string>("proxy_core_fetch_subscription", { url: "https://658666.xyz/pub/support.json?t=" + Date.now() });
+        const j = JSON.parse(text);
+        if (live && j && typeof j.title === "string") setSupport({ title: j.title || "", subtitle: String(j.subtitle || "") });
+      } catch { /* 用默认文案 */ }
+    };
+    void loadSupport();
+    window.addEventListener("focus", loadSupport);
+    return () => { live = false; window.removeEventListener("focus", loadSupport); };
+  }, []);
   useEffect(() => {
     const readLic = () => {
       try {
@@ -71,6 +87,12 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
   return <div className={"hpp-page hpp-library-page refined-page"+(isMobile?" refined-mobile":"")}><header className="hpp-header"><div><h1>{isMobile?"我的":"我的片库"}</h1>{!isMobile&&<p className="library-subtitle">本地收藏、跨片源续播进度与追更动态仅保存在本机</p>}</div>{!isMobile&&pluginEntry}<button aria-label="设置" onClick={settings} className="library-settings"><ISettings size={21}/></button></header>{isMobile&&tabs}<div className="hpp-scroll"><div className="hpp-content">
     {isMobile&&pluginEntry}<div className="library-control-bar">{!isMobile&&tabs}
 <input className="library-filter" aria-label="筛选片库作品" placeholder="筛选片库作品…" value={filter} onChange={e=>setFilter(e.target.value)} hidden={kind==="cloud"||kind==="proxy"}/><span className="library-count" hidden={kind==="cloud"||kind==="proxy"}>{visible.length} {kind==="history"?"条记录":"部作品"}{isMobile?" · 仅保存在本机":""}</span>      <div className="hpp-library-toolbar" hidden={kind==="cloud"||kind==="proxy"}>{kind==="favorite"?<><button aria-pressed={trackingOnly} onClick={()=>setTrackingOnly(v=>!v)}>只看追更</button>{(!isMobile||trackingOnly)&&<button disabled={busy} onClick={()=>void checkUpdates()}>{busy?"检查中…":"检查追更"}</button>}</>:<>{selecting?<><button disabled={busy} onClick={()=>setSelected(visible.slice(0,500).map(e=>libraryKey(e.pluginId,e.mediaId)))}>{visible.length>500?"选择前 500 条":"全选当前列表"}</button><button disabled={busy||!selectedEntries.length} onClick={()=>void removeHistory(false)}>删除所选 ({selectedEntries.length})</button><button disabled={busy} onClick={()=>{setSelecting(false);setSelected([]);}}>取消选择</button></>:<><button disabled={busy||!visible.length} onClick={()=>setSelecting(true)}>选择历史</button><button disabled={busy||!visible.length} onClick={()=>void removeHistory(true)}>清空观看历史</button></>}</>}</div></div>    <Notice error={error || host.error}/>{notice && <p role="status">{notice}</p>}
+    {kind !== "proxy" && (
+      <section className="hpp-support-qq" style={{margin:"10px 16px 0",padding:"12px 16px",borderRadius:"14px",background:"rgba(127,127,127,.12)",textAlign:"center"}}>
+        <div style={{fontSize:"13px",fontWeight:600,wordBreak:"break-all"}}>{support.title}</div>
+        {support.subtitle ? <div style={{marginTop:"4px",fontSize:"12px",opacity:.65,wordBreak:"break-all"}}>{support.subtitle}</div> : null}
+      </section>
+    )}
     {kind === "proxy" ? <div className="library-proxy-page"><LineProxyPanel /></div> : kind === "cloud" ? <><p className="hpp-library-caption">登录各片源，查看它们的收藏与观看记录。</p>{accounts.map(p=><Account key={p.meta.id+p.revision} plugin={p} open={open} manage={()=>manage(p.meta.id)}/>)}{!accounts.length&&<div className="hpp-empty"><IUser size={36}/><h2>还没有可用的片源账号</h2><p>添加支持账号或云端片库的数据源后，即可在这里查看。</p><button onClick={()=>manage()}>前往插件中心</button></div>}</> : <>
 
       {kind==="favorite"&&!trackingOnly&&visible.some(e=>e.tracking)&&<section className="library-tracking"><h2>正在追更 · 最新动态</h2><div>{visible.filter(e=>e.tracking).map(entry=><LibraryCard key={libraryKey(entry.pluginId,entry.mediaId)} entry={entry} open={open} history={true} fail={setError} compact/>)}</div></section>}
@@ -86,10 +108,6 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
         <div style={{marginTop:"2px",fontSize:"12px",opacity:.7}}>剩余时间：{licenseDaysLeft > 0 ? licenseDaysLeft + " 天" : "已到期"}</div>
       </section>
     ) : null}
-    <section className="hpp-support-qq" style={{margin:"14px 16px 24px",padding:"14px 16px",borderRadius:"14px",background:"rgba(127,127,127,.12)",textAlign:"center"}}>
-      <div style={{fontSize:"13px",fontWeight:600}}>售后客服 QQ：2741625118</div>
-      <div style={{marginTop:"4px",fontSize:"12px",opacity:.65}}>软件遇到问题以及续费请联系客服</div>
-    </section>
     </>}
   </div></div></div>;
 }

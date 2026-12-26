@@ -589,7 +589,7 @@ html[data-legacy-flex-gap] [data-card-columns] .hpp-category-page .hpp-preview-s
 .net-dot { display:inline-block; width:8px; height:8px; border-radius:50%; flex:0 0 8px; margin:0 4px 0 2px; vertical-align:middle; }
 .net-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .refined-page .hpp-provider-tabs { display:flex; align-items:center; }
-.refined-page .hpp-provider-tabs.expanded { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; overflow-x:hidden; overflow-y:auto; max-height:44vh; min-height:0; flex-wrap:nowrap; align-content:start; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; }
+.refined-page .hpp-provider-tabs.expanded { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; overflow-x:hidden; overflow-y:auto; max-height:44vh; min-height:0; flex-wrap:nowrap; align-content:start; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; }
 .refined-page .hpp-provider-tabs.expanded>button { width:100%; max-width:100%; min-width:0; height:36px; min-height:36px; padding:0 6px; display:flex; align-items:center; gap:3px; overflow:hidden; font-size:12px; text-align:left; }
 .refined-page .hpp-provider-tabs.expanded>button .category-source-glyph { display:none; }
 .refined-page .hpp-provider-tabs.expanded>button .net-dot { width:6px; height:6px; flex:0 0 6px; margin:0 2px 0 0; }

@@ -27,13 +27,13 @@ pub const CONTROLLER_PORT: u16 = 19090;
 const TEST_URL: &str = "http://www.gstatic.com/generate_204";
 const TEST_TIMEOUT_MS: u64 = 5000;
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(all(not(target_os = "ios"), not(target_os = "android")))]
 #[derive(Default)]
 pub struct ProxyCore {
     child: Mutex<Option<Child>>,
 }
 
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 #[derive(Default)]
 pub struct ProxyCore;
 
@@ -170,7 +170,7 @@ async fn probe_delay(controller_port: u16, names: &[String]) -> Vec<Value> {
 
 /* ============================ Android / desktop ============================ */
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(all(not(target_os = "ios"), not(target_os = "android")))]
 mod native {
     use super::*;
 
@@ -395,6 +395,180 @@ mod native {
     }
 }
 
+/* =================================== Android =================================== */
+
+/// 安卓：mihomo 以内嵌 c-shared 动态库（libmihomo.so，导出 hg_start/hg_stop/hg_running）加载进本进程，
+/// 不再用「从 nativeLibraryDir 直接 exec ELF」的方式，减少杀毒误报，也省掉子进程管理。
+#[cfg(target_os = "android")]
+mod android_core {
+    use super::*;
+    use std::ffi::{c_char, c_int, c_void, CString};
+    use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
+    use tauri::Manager;
+
+    type StartFn = unsafe extern "C" fn(*const c_char) -> c_int;
+    type StopFn = unsafe extern "C" fn();
+    type RunningFn = unsafe extern "C" fn() -> c_int;
+
+    struct Lib {
+        start: StartFn,
+        stop: StopFn,
+        running: RunningFn,
+    }
+    unsafe impl Send for Lib {}
+    unsafe impl Sync for Lib {}
+
+    static LIB: OnceLock<Option<Lib>> = OnceLock::new();
+    const RTLD_NOW: c_int = 2;
+
+    extern "C" {
+        fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    }
+
+    fn core_dir(app: &AppHandle) -> Result<PathBuf, String> {
+        let base = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        let dir = base.join("proxycore");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(dir)
+    }
+
+    fn android_native_lib_dir() -> Result<PathBuf, String> {
+        use jni::objects::{JObject, JString};
+        let context = ndk_context::android_context();
+        let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) }.map_err(|e| e.to_string())?;
+        let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+        let result = (|| -> jni::errors::Result<String> {
+            let ctx = unsafe { JObject::from_raw(context.context() as jni::sys::jobject) };
+            let info = env
+                .call_method(&ctx, "getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;", &[])?
+                .l()?;
+            let dir = env.get_field(&info, "nativeLibraryDir", "Ljava/lang/String;")?.l()?;
+            if dir.is_null() {
+                return Ok(String::new());
+            }
+            Ok(env.get_string(&JString::from(dir))?.into())
+        })();
+        if env.exception_check().unwrap_or(false) {
+            let _ = env.exception_clear();
+        }
+        let dir = result.map_err(|e| format!("读取 nativeLibraryDir 失败：{e}"))?;
+        if dir.is_empty() {
+            return Err("nativeLibraryDir 为空".into());
+        }
+        Ok(PathBuf::from(dir))
+    }
+
+    fn lib() -> Option<&'static Lib> {
+        LIB.get_or_init(|| {
+            let dir = android_native_lib_dir().ok()?;
+            let path = dir.join("libmihomo.so");
+            let c = CString::new(path.to_string_lossy().as_bytes()).ok()?;
+            let handle = unsafe { dlopen(c.as_ptr(), RTLD_NOW) };
+            if handle.is_null() {
+                return None;
+            }
+            let sym = |name: &str| -> Option<*mut c_void> {
+                let c = CString::new(name).ok()?;
+                let p = unsafe { dlsym(handle, c.as_ptr()) };
+                if p.is_null() { None } else { Some(p) }
+            };
+            let start = sym("hg_start").map(|p| unsafe { std::mem::transmute::<*mut c_void, StartFn>(p) })?;
+            let stop = sym("hg_stop").map(|p| unsafe { std::mem::transmute::<*mut c_void, StopFn>(p) })?;
+            let running = sym("hg_running").map(|p| unsafe { std::mem::transmute::<*mut c_void, RunningFn>(p) })?;
+            Some(Lib { start, stop, running })
+        })
+        .as_ref()
+    }
+
+    fn read_err(cfg_path: &Path) -> String {
+        let mut p = cfg_path.to_path_buf();
+        p.set_extension("json.err");
+        std::fs::read_to_string(p).unwrap_or_default().trim().to_string()
+    }
+
+    fn write_cfg(dir: &Path, name: &str, config: &str) -> Result<PathBuf, String> {
+        let path = dir.join(name);
+        let mut err = path.clone();
+        err.set_extension("json.err");
+        let _ = std::fs::remove_file(&err);
+        std::fs::write(&path, config).map_err(|e| format!("保存线路配置失败：{e}"))?;
+        Ok(path)
+    }
+
+    fn ffi_start(cfg_path: &Path) -> Result<(), String> {
+        let lib = lib().ok_or_else(|| "没有找到线路内核（libmihomo.so 加载失败）".to_string())?;
+        let cpath = CString::new(cfg_path.to_string_lossy().as_bytes()).map_err(|_| "配置路径无效".to_string())?;
+        let rc = unsafe { (lib.start)(cpath.as_ptr()) };
+        if rc != 0 {
+            let msg = read_err(cfg_path);
+            return Err(if msg.is_empty() { format!("线路内核启动失败（code {rc}）") } else { format!("线路内核启动失败：{msg}") });
+        }
+        Ok(())
+    }
+
+    fn ffi_stop() {
+        if let Some(lib) = lib() {
+            unsafe { (lib.stop)() };
+        }
+    }
+
+    pub async fn start(app: &AppHandle, config: &str) -> Result<Value, String> {
+        let dir = core_dir(app)?;
+        let cfg_path = write_cfg(&dir, "mihomo.json", config)?;
+        ffi_start(&cfg_path)?;
+        let t0 = Instant::now();
+        loop {
+            if port_open_on(PROXY_PORT) && port_open_on(CONTROLLER_PORT) {
+                return Ok(json!({"ok": true, "port": PROXY_PORT}));
+            }
+            if t0.elapsed() > Duration::from_secs(12) {
+                ffi_stop();
+                return Err(format!("线路内核启动超时：端口 {}/{} 未就绪", PROXY_PORT, CONTROLLER_PORT));
+            }
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
+    }
+
+    pub fn stop() -> Result<Value, String> {
+        ffi_stop();
+        Ok(json!({"ok": true}))
+    }
+
+    pub fn status(app: &AppHandle) -> Value {
+        let alive = lib().map(|l| unsafe { (l.running)() == 1 }).unwrap_or(false);
+        let log = core_dir(app)
+            .map(|d| read_err(&d.join("mihomo.json")))
+            .unwrap_or_default();
+        json!({"alive": alive, "portOpen": port_open_on(PROXY_PORT), "log": log})
+    }
+
+    pub async fn test(app: &AppHandle, config: String, port: u16, names: Vec<String>) -> Result<Value, String> {
+        // 主线路运行中：直接用它（19090 控制器）的 /proxies/{name}/delay，主线路配置包含全部节点
+        if status(app)["alive"].as_bool().unwrap_or(false) && port_open_on(CONTROLLER_PORT) {
+            let results = probe_delay(CONTROLLER_PORT, &names).await;
+            return Ok(Value::Array(results));
+        }
+        let dir = core_dir(app)?;
+        let cfg_path = write_cfg(&dir, &format!("mihomo-test-{port}.json"), &config)?;
+        ffi_start(&cfg_path)?;
+        let t0 = Instant::now();
+        while !port_open_on(port) {
+            if t0.elapsed() > Duration::from_secs(10) {
+                ffi_stop();
+                let _ = std::fs::remove_file(&cfg_path);
+                return Err("测试内核启动超时".to_string());
+            }
+            tokio::time::sleep(Duration::from_millis(120)).await;
+        }
+        let results = probe_delay(port, &names).await;
+        ffi_stop();
+        let _ = std::fs::remove_file(&cfg_path);
+        Ok(Value::Array(results))
+    }
+}
+
 /* ================================== iOS ================================== */
 
 #[cfg(target_os = "ios")]
@@ -571,7 +745,12 @@ pub async fn proxy_core_start(
         let _ = (&app, &state);
         ios::start_main(&config).await
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    {
+        let _ = &state;
+        android_core::start(&app, &config).await
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
         native::start(app, &state, config).await
     }
@@ -584,7 +763,12 @@ pub fn proxy_core_stop(state: State<'_, ProxyCore>) -> Result<Value, String> {
         let _ = &state;
         ios::stop_main()
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    {
+        let _ = &state;
+        android_core::stop()
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
         native::stop(&state)
     }
@@ -597,7 +781,12 @@ pub fn proxy_core_status(app: AppHandle, state: State<'_, ProxyCore>) -> Value {
         let _ = (&app, &state);
         ios::status_main()
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    {
+        let _ = &state;
+        android_core::status(&app)
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
         native::status(&app, &state)
     }
@@ -651,7 +840,11 @@ pub async fn proxy_core_test(
         let _ = &app;
         ios::test_main(config, port, names).await
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    {
+        android_core::test(&app, config, port, names).await
+    }
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
         native::test(&app, config, port, names).await
     }

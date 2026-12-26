@@ -96,6 +96,9 @@ async function verifyKey(key: string): Promise<StoredLicense> {
 }
 
 /* 把内置插件导入 HGhub（已存在就跳过） */
+/** 已从内置清单删除的失效插件：升级后自动从已装列表移除 */
+const REMOVED_BUILTIN_IDS: string[] = [];
+
 async function ensureBuiltinPlugins(onProgress?: (s: string) => void): Promise<void> {
   let installed: any[] = [];
   try {
@@ -114,6 +117,12 @@ async function ensureBuiltinPlugins(onProgress?: (s: string) => void): Promise<v
       names.set(id, String((p.meta && p.meta.name) || ""));
     }
   }
+  for (const id of REMOVED_BUILTIN_IDS) {
+    if (haveIds.has(id)) {
+      try { await pluginCommand("remove", { id }); installed = installed.filter((p) => p && p.meta && p.meta.id !== id); haveIds.delete(id); } catch (e) { console.warn("[builtin] 移除失效插件失败:", id, e); }
+    }
+  }
+
   const isNewer = (a: string, b: string) => {
     const x = a.split(".").map(Number), y = b.split(".").map(Number);
     for (let i = 0; i < Math.max(x.length, y.length); i++) {
@@ -127,7 +136,9 @@ async function ensureBuiltinPlugins(onProgress?: (s: string) => void): Promise<v
     if (haveIds.has(bp.id + ".source")) continue;
     const cur = versions.get(bp.id);
     if (cur !== undefined) {
-      const mv = /version\s*:\s*['"]([^'"]+)['"]/.exec(bp.code.slice(0, 1500));
+      const metaAt = bp.code.indexOf("export const meta");
+      const metaHead = metaAt >= 0 ? bp.code.slice(metaAt, metaAt + 4000) : bp.code.slice(0, 4000);
+      const mv = /version\s*:\s*['"]([^'"]+)['"]/.exec(metaHead);
       const ver = mv ? mv[1] : "";
       const sameName = names.get(bp.id) === bp.name;
       if (sameName && (!ver || !isNewer(ver, cur))) continue;
@@ -232,7 +243,7 @@ export default function LicenseGate({ children }: { children: React.ReactNode })
         <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-2xl bg-accent text-2xl font-bold text-white">
           HG
         </div>
-        <div className="mb-2 text-center text-xl font-semibold">请输入授权码</div>
+        <div className="mb-2 text-center text-xl font-semibold">输入授权码 解锁精彩影视</div>
         <div className="mb-8 text-center text-sm opacity-50">首次使用会自动绑定本设备</div>
 
         <input
@@ -256,16 +267,8 @@ export default function LicenseGate({ children }: { children: React.ReactNode })
 
         {msg ? <div className="mt-4 text-center text-sm text-red-400">{msg}</div> : null}
         {hint ? <div className="mt-2 text-center text-xs opacity-50">{hint}</div> : null}
-        <div className="mt-6 text-center text-xs leading-5 opacity-60">
-          黄果  橙果 野果 橙果 真人系列 ♂♂猎奇 吃瓜黑料
-          <br />
-          30+网站内容持续更新中
-        </div>
-        <div className="mt-2 text-center text-xs font-semibold text-amber-400">
-          购买授权添加QQ：2741625118
-        </div>
-        <div className="absolute bottom-8 left-0 right-0 text-center text-xs opacity-30">
-          授权问题请联系客服
+        <div className="mt-6 text-center text-sm font-semibold text-amber-400">
+          购买授权联系QQ 2741625118
         </div>
       </div>
     );
