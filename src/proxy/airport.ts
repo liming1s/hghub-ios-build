@@ -248,6 +248,59 @@ export function parseSubscription(text: string): AirportNode[] {
   throw new Error("订阅格式无法识别（支持 Clash YAML / 通用 base64 节点）");
 }
 
+/* ---------- 生成 mihomo（Clash Meta）配置 ---------- */
+/** 订阅节点重名会破坏 mihomo 的代理名索引，这里统一生成唯一名称 */
+export function mihomoNames(nodes: AirportNode[]): string[] {
+  const used = new Map<string, number>();
+  return nodes.map((n) => {
+    const base = (n.name || "node").trim() || "node";
+    const seen = used.get(base) || 0;
+    used.set(base, seen + 1);
+    return seen === 0 ? base : base + " #" + (seen + 1);
+  });
+}
+
+/** 用全部节点生成 mihomo 配置（JSON 文本也是合法 YAML）；selectedName 放在 PROXY 组第一位即默认选中 */
+export function buildMihomoConfig(
+  nodes: AirportNode[],
+  selectedName?: string,
+  mixedPort: number = PROXY_PORT,
+  controllerPort: number = 9090,
+): string {
+  const names = mihomoNames(nodes);
+  const proxies = nodes.map((n, i) => {
+    const o: any = { ...n.opts };
+    o.name = names[i];
+    o.type = n.type;
+    o.server = n.server;
+    o.port = n.port;
+    return o;
+  });
+  const ordered = selectedName && names.includes(selectedName)
+    ? [selectedName, ...names.filter((x) => x !== selectedName)]
+    : names;
+  const cfg = {
+    "mixed-port": mixedPort,
+    "allow-lan": false,
+    "bind-address": "127.0.0.1",
+    mode: "rule",
+    "log-level": "warning",
+    ipv6: false,
+    "external-controller": "127.0.0.1:" + controllerPort,
+    dns: {
+      enable: true,
+      ipv6: false,
+      "enhanced-mode": "redir-host",
+      "default-nameserver": ["223.5.5.5"],
+      nameserver: ["https://223.5.5.5/dns-query", "223.5.5.5"],
+    },
+    proxies,
+    "proxy-groups": [{ name: "PROXY", type: "select", proxies: [...ordered, "DIRECT"] }],
+    rules: ["MATCH,PROXY"],
+  };
+  return JSON.stringify(cfg, null, 1);
+}
+
 /* ---------- 生成 sing-box 出站 ---------- */
 export function buildOutbound(n: AirportNode): any {
   const o = n.opts;

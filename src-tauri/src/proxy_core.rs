@@ -1,6 +1,7 @@
-//! 线路内核（sing-box）管理：
-//! - 安卓 / 桌面：sing-box 二进制子进程（安卓从 nativeLibraryDir 执行 libsingbox.so）
-//! - iOS：gomobile 绑定的静态库 ProxyCore.framework（进程内启动，无需子进程）
+//! 线路内核（mihomo / Clash Meta）管理：
+//! - 安卓 / 桌面：mihomo 二进制子进程（安卓从 nativeLibraryDir 执行 libmihomo.so）
+//! - iOS：gomobile 绑定的静态库 ProxyCore.framework（进程内 hub.Parse，无需子进程）
+//! 延迟测试统一走 mihomo 的外部控制接口 `/proxies/{name}/delay`（与 Clash / Clash Meta 同口径）。
 use serde_json::{json, Value};
 use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
@@ -20,6 +21,11 @@ use std::sync::Mutex;
 use tauri::Manager;
 
 pub const PROXY_PORT: u16 = 7890;
+/// mihomo 主线路的外部控制端口（写在生成的主线路配置里）
+pub const CONTROLLER_PORT: u16 = 9090;
+/// 延迟测试地址：与 Clash / Clash Meta 默认 URLTest 目标一致
+const TEST_URL: &str = "http://www.gstatic.com/generate_204";
+const TEST_TIMEOUT_MS: u64 = 5000;
 
 #[cfg(not(target_os = "ios"))]
 #[derive(Default)]
@@ -39,15 +45,127 @@ fn port_open_on(port: u16) -> bool {
 fn valid_config(config: &str) -> Result<(), String> {
     let parsed: Value =
         serde_json::from_str(config).map_err(|_| "线路配置不是有效的 JSON".to_string())?;
-    if parsed
-        .get("outbounds")
+    let has_proxies = parsed
+        .get("proxies")
         .and_then(|v| v.as_array())
-        .map(|a| a.is_empty())
-        .unwrap_or(true)
-    {
-        return Err("线路配置缺少 outbounds".into());
+        .map(|a| !a.is_empty())
+        .unwrap_or(false);
+    let has_providers = parsed.get("proxy-providers").is_some();
+    if !has_proxies && !has_providers {
+        return Err("线路配置缺少 proxies".into());
     }
     Ok(())
+}
+
+/// REST 路径里的代理名需要百分号编码（节点名带 emoji / 中文 / 竖线等）
+fn percent_encode_path(segment: &str) -> String {
+    let mut out = String::new();
+    for b in segment.as_bytes() {
+        let c = *b;
+        if c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b'~') {
+            out.push(c as char);
+        } else {
+            out.push_str(&format!("%{:02X}", c));
+        }
+    }
+    out
+}
+
+type DelayRow = (String, Value);
+
+async fn probe_delay(controller_port: u16, names: &[String]) -> Vec<Value> {
+    let client = match reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(TEST_TIMEOUT_MS / 1000 + 6))
+        .user_agent("HGHub/line-test")
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return names
+                .iter()
+                .map(|n| json!({"name": n, "ok": false, "ms": Value::Null, "error": e.to_string()}))
+                .collect()
+        }
+    };
+    let mut results: Vec<Value> = Vec::with_capacity(names.len());
+    // 每批 6 个并发，等价于 Clash 的批量测速
+    for chunk in names.chunks(6) {
+        let mut futs = Vec::new();
+        for name in chunk {
+            let client = client.clone();
+            let name = name.clone();
+            let path = format!(
+                "http://127.0.0.1:{}/proxies/{}/delay",
+                controller_port,
+                percent_encode_path(&name)
+            );
+            futs.push(async move {
+                let row: DelayRow = match client
+                    .get(&path)
+                    .query(&[("timeout", TEST_TIMEOUT_MS.to_string()), ("url", TEST_URL.to_string())])
+                    .send()
+                    .await
+                {
+                    Ok(resp) => {
+                        let status = resp.status();
+                        let text = resp.text().await.unwrap_or_default();
+                        if status.is_success() {
+                            if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                                if let Some(ms) = v.get("delay").and_then(|x| x.as_i64()) {
+                                    if ms > 0 {
+                                        (
+                                            name.clone(),
+                                            json!({"name": name, "ok": true, "ms": ms}),
+                                        )
+                                    } else {
+                                        (
+                                            name.clone(),
+                                            json!({"name": name, "ok": false, "ms": Value::Null, "error": "延迟为 0"}),
+                                        )
+                                    }
+                                } else {
+                                    let msg = v
+                                        .get("message")
+                                        .and_then(|m| m.as_str())
+                                        .filter(|s| !s.is_empty())
+                                        .unwrap_or("测速失败")
+                                        .to_string();
+                                    (
+                                        name.clone(),
+                                        json!({"name": name, "ok": false, "ms": Value::Null, "error": msg}),
+                                    )
+                                }
+                            } else {
+                                (
+                                    name.clone(),
+                                    json!({"name": name, "ok": false, "ms": Value::Null, "error": "测速响应无效"}),
+                                )
+                            }
+                        } else {
+                            let msg = serde_json::from_str::<Value>(&text)
+                                .ok()
+                                .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(|s| s.to_string()))
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
+                            (
+                                name.clone(),
+                                json!({"name": name, "ok": false, "ms": Value::Null, "error": msg}),
+                            )
+                        }
+                    }
+                    Err(e) => (
+                        name.clone(),
+                        json!({"name": name, "ok": false, "ms": Value::Null, "error": e.to_string()}),
+                    ),
+                };
+                row
+            });
+        }
+        let rows = futures_util::future::join_all(futs).await;
+        results.extend(rows.into_iter().map(|(_, v)| v));
+    }
+    results
 }
 
 /* ============================ Android / desktop ============================ */
@@ -95,7 +213,7 @@ mod native {
         {
             let _ = app;
             let dir = android_native_lib_dir()?;
-            let path = dir.join("libsingbox.so");
+            let path = dir.join("libmihomo.so");
             if path.exists() {
                 return Ok(path);
             }
@@ -104,13 +222,13 @@ mod native {
         #[cfg(not(target_os = "android"))]
         {
             let _ = app;
-            if let Ok(value) = std::env::var("HGHUB_SINGBOX") {
+            if let Ok(value) = std::env::var("HGHUB_MIHOMO") {
                 let path = PathBuf::from(value);
                 if path.exists() {
                     return Ok(path);
                 }
             }
-            Err("当前平台未集成线路内核".to_string())
+            Err("当前平台未集成线路内核（设置 HGHUB_MIHOMO 指向 mihomo 可执行文件）".to_string())
         }
     }
 
@@ -129,7 +247,7 @@ mod native {
     }
 
     fn log_tail(dir: &Path, max: usize) -> String {
-        log_tail_file(&dir.join("sing-box.log"), max)
+        log_tail_file(&dir.join("mihomo.log"), max)
     }
 
     fn stop_child(state: &ProxyCore) {
@@ -138,6 +256,27 @@ mod native {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+
+    fn spawn(dir: &Path, bin: &Path, cfg_path: &Path) -> Result<Child, String> {
+        let log_path = dir.join("mihomo.log");
+        let out = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&log_path)
+            .map_err(|e| format!("创建线路日志失败：{e}"))?;
+        let err = out.try_clone().map_err(|e| e.to_string())?;
+        let mut cmd = Command::new(bin);
+        cmd.arg("-d")
+            .arg(dir)
+            .arg("-f")
+            .arg(cfg_path)
+            .current_dir(dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(out))
+            .stderr(Stdio::from(err));
+        cmd.spawn().map_err(|e| format!("启动线路内核失败：{e}"))
     }
 
     pub async fn start(app: AppHandle, state: &State<'_, ProxyCore>, config: String) -> Result<Value, String> {
@@ -150,28 +289,11 @@ mod native {
         }
 
         let dir = core_dir(&app)?;
-        let cfg_path = dir.join("sing-box.json");
+        let cfg_path = dir.join("mihomo.json");
         std::fs::write(&cfg_path, &config).map_err(|e| format!("保存线路配置失败：{e}"))?;
 
         let bin = core_binary(&app)?;
-        let log_path = dir.join("sing-box.log");
-        let out = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&log_path)
-            .map_err(|e| format!("创建线路日志失败：{e}"))?;
-        let err = out.try_clone().map_err(|e| e.to_string())?;
-
-        let mut cmd = Command::new(&bin);
-        cmd.arg("run")
-            .arg("-c")
-            .arg(&cfg_path)
-            .current_dir(&dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(out))
-            .stderr(Stdio::from(err));
-        let child = cmd.spawn().map_err(|e| format!("启动线路内核失败：{e}"))?;
+        let child = spawn(&dir, &bin, &cfg_path)?;
         {
             let mut guard = state.child.lock().unwrap_or_else(|e| e.into_inner());
             *guard = Some(child);
@@ -192,7 +314,7 @@ mod native {
                     }
                 }
             }
-            if start.elapsed() > Duration::from_secs(8) {
+            if start.elapsed() > Duration::from_secs(10) {
                 stop_child(state);
                 return Err(format!("线路内核启动超时：{}", log_tail(&dir, 1200)));
             }
@@ -223,29 +345,14 @@ mod native {
         json!({"alive": alive, "portOpen": port_open_on(PROXY_PORT), "log": log})
     }
 
-    pub async fn test(app: &AppHandle, config: String, port: u16) -> Result<Value, String> {
+    /// 用临时 mihomo 内核（只开外部控制端口）逐节点走 /proxies/{name}/delay，测完自动清理。
+    pub async fn test(app: &AppHandle, config: String, port: u16, names: Vec<String>) -> Result<Value, String> {
         let dir = core_dir(app)?;
-        let cfg_path = dir.join(format!("test-{port}.json"));
-        let log_path = dir.join(format!("test-{port}.log"));
+        let cfg_path = dir.join(format!("mihomo-test-{port}.json"));
         std::fs::write(&cfg_path, &config).map_err(|e| format!("保存测试配置失败：{e}"))?;
 
         let bin = core_binary(app)?;
-        let out = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&log_path)
-            .map_err(|e| format!("创建测试日志失败：{e}"))?;
-        let err = out.try_clone().map_err(|e| e.to_string())?;
-        let mut cmd = Command::new(&bin);
-        cmd.arg("run")
-            .arg("-c")
-            .arg(&cfg_path)
-            .current_dir(&dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(out))
-            .stderr(Stdio::from(err));
-        let mut child = cmd.spawn().map_err(|e| format!("启动线路内核失败：{e}"))?;
+        let mut child = spawn(&dir, &bin, &cfg_path)?;
 
         let start = Instant::now();
         let mut ready = false;
@@ -255,34 +362,29 @@ mod native {
                 break;
             }
             if let Ok(Some(status)) = child.try_wait() {
-                let tail = log_tail_file(&log_path, 700);
-                let _ = child.kill();
-                let _ = child.wait();
+                let tail = log_tail(&dir, 900);
                 let _ = std::fs::remove_file(&cfg_path);
-                let _ = std::fs::remove_file(&log_path);
-                return Ok(json!({"ok": false, "error": format!("内核已退出（{status}）：{tail}")}));
+                return Err(format!("测试内核已退出（{status}）：{tail}"));
             }
-            if start.elapsed() > Duration::from_secs(6) {
+            if start.elapsed() > Duration::from_secs(10) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(120)).await;
         }
         if !ready {
+            let tail = log_tail(&dir, 900);
             let _ = child.kill();
             let _ = child.wait();
-            let tail = log_tail_file(&log_path, 700);
             let _ = std::fs::remove_file(&cfg_path);
-            let _ = std::fs::remove_file(&log_path);
-            return Ok(json!({"ok": false, "error": format!("内核启动超时：{tail}")}));
+            return Err(format!("测试内核启动超时：{tail}"));
         }
 
-        let result = super::probe_through_socks(port).await;
+        let results = probe_delay(port, &names).await;
 
         let _ = child.kill();
         let _ = child.wait();
         let _ = std::fs::remove_file(&cfg_path);
-        let _ = std::fs::remove_file(&log_path);
-        Ok(result)
+        Ok(Value::Array(results))
     }
 }
 
@@ -291,7 +393,6 @@ mod native {
 #[cfg(target_os = "ios")]
 mod ios {
     use super::*;
-    use serde_json::{json, Value};
     use std::ffi::{c_char, c_void, CString};
     use std::path::PathBuf;
     use std::sync::OnceLock;
@@ -403,7 +504,7 @@ mod ios {
             stop_core(PROXY_PORT);
             return Err(e);
         }
-        if !wait_port(PROXY_PORT, Duration::from_secs(8)).await {
+        if !wait_port(PROXY_PORT, Duration::from_secs(10)).await {
             let tail = read_error(PROXY_PORT);
             stop_core(PROXY_PORT);
             return Err(format!("线路内核启动超时：{tail}"));
@@ -425,85 +526,28 @@ mod ios {
         })
     }
 
-    pub async fn test_main(config: String, port: u16) -> Result<Value, String> {
+    /// iOS 的 mihomo 是进程内单实例：
+    /// - 主线路在跑：直接用它（9090 控制器）的 /proxies/{name}/delay 测（主线路配置包含全部节点）
+    /// - 主线路没跑：用临时端口启动测试配置，测完关闭
+    pub async fn test_main(config: String, port: u16, names: Vec<String>) -> Result<Value, String> {
+        if running(PROXY_PORT) && port_open_on(CONTROLLER_PORT) {
+            let results = probe_delay(CONTROLLER_PORT, &names).await;
+            return Ok(Value::Array(results));
+        }
         write_config(port, &config)?;
         if let Err(e) = start(port) {
             stop_core(port);
-            return Ok(json!({"ok": false, "error": e}));
+            return Err(e);
         }
-        if !wait_port(port, Duration::from_secs(8)).await {
+        if !wait_port(port, Duration::from_secs(10)).await {
             let tail = read_error(port);
             stop_core(port);
-            return Ok(json!({"ok": false, "error": format!("内核启动超时：{tail}")}));
+            return Err(format!("内核启动超时：{tail}"));
         }
-        let result = super::probe_through_socks(port).await;
+        let results = probe_delay(port, &names).await;
         stop_core(port);
-        Ok(result)
+        Ok(Value::Array(results))
     }
-}
-
-/* ================================ shared ================================= */
-
-fn error_chain(err: &dyn std::error::Error) -> String {
-    let mut parts = vec![err.to_string()];
-    let mut cur = err.source();
-    let mut depth = 0;
-    while let Some(e) = cur {
-        parts.push(e.to_string());
-        cur = e.source();
-        depth += 1;
-        if depth > 6 {
-            break;
-        }
-    }
-    parts.join(" | ")
-}
-
-async fn probe_through_socks(port: u16) -> Value {
-    let proxy_url = format!("socks5h://127.0.0.1:{port}");
-    // 第二个用 http，避免只看 TLS 层失败；节点只要能把流量送出去就算可用
-    let targets = [
-        "http://cp.cloudflare.com/generate_204",
-        "https://www.gstatic.com/generate_204",
-    ];
-    let mut result = json!({"ok": false, "ms": Value::Null, "error": "连接测试超时"});
-    for target in targets {
-        let started = Instant::now();
-        let proxy = match reqwest::Proxy::all(&proxy_url) {
-            Ok(p) => p,
-            Err(_) => continue,
-        };
-        let client = match reqwest::Client::builder()
-            .no_proxy()
-            .proxy(proxy)
-            .connect_timeout(Duration::from_secs(8))
-            .timeout(Duration::from_secs(8))
-            .user_agent("HGhub/line-test")
-            .build()
-        {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        match client.get(target).send().await {
-            Ok(resp) => {
-                let status = resp.status().as_u16();
-                if resp.status().is_success() || status == 204 {
-                    result = json!({
-                        "ok": true,
-                        "ms": started.elapsed().as_millis() as u64,
-                        "status": status,
-                        "target": target
-                    });
-                    break;
-                }
-                result = json!({"ok": false, "ms": Value::Null, "status": status, "error": format!("目标返回 HTTP {status}")});
-            }
-            Err(e) => {
-                result = json!({"ok": false, "ms": Value::Null, "error": error_chain(&e)});
-            }
-        }
-    }
-    result
 }
 
 /* ================================ commands =============================== */
@@ -577,20 +621,31 @@ pub async fn proxy_core_fetch_subscription(url: String) -> Result<String, String
     resp.text().await.map_err(|e| format!("读取订阅内容失败：{e}"))
 }
 
-/// 用独立端口的内核测试一个节点是否可用，测试完自动清理。
+/// 用 mihomo 的外部控制接口批量测节点延迟（与 Clash / Clash Meta 同一口径）。
+/// - config：测试内核配置（JSON 文本，external-controller 为 127.0.0.1:{port}）
+/// - port：测试内核的外部控制端口
+/// - names：要测的节点名（与配置里 proxies 的 name 一致）
 #[tauri::command]
-pub async fn proxy_core_test(app: AppHandle, config: String, port: u16) -> Result<Value, String> {
-    if port == PROXY_PORT {
-        return Err("测试端口不能与主线路端口相同".into());
+pub async fn proxy_core_test(
+    app: AppHandle,
+    config: String,
+    port: u16,
+    names: Vec<String>,
+) -> Result<Value, String> {
+    if port == PROXY_PORT || port == CONTROLLER_PORT {
+        return Err("测试端口不能与主线路线路端口或控制器端口相同".into());
     }
     valid_config(&config)?;
+    if names.is_empty() {
+        return Ok(Value::Array(vec![]));
+    }
     #[cfg(target_os = "ios")]
     {
         let _ = &app;
-        ios::test_main(config, port).await
+        ios::test_main(config, port, names).await
     }
     #[cfg(not(target_os = "ios"))]
     {
-        native::test(&app, config, port).await
+        native::test(&app, config, port, names).await
     }
 }

@@ -1,6 +1,6 @@
-// Package iosproxy embeds sing-box as an in-process library for the iOS app.
+﻿// Package iosproxy embeds mihomo (Clash Meta core) as an in-process library for the iOS app.
 //
-// The Rust side writes the sing-box JSON config to
+// The Rust side writes the mihomo config (JSON, also valid YAML) to
 //   $TMPDIR/hg_proxy_<port>.json
 // and calls Start(port). On failure the error text is written to
 //   $TMPDIR/hg_proxy_<port>.err
@@ -8,7 +8,6 @@
 package iosproxy
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,20 +15,13 @@ import (
 
 	_ "github.com/sagernet/gomobile"
 
-	"github.com/sagernet/sing-box"
-	"github.com/sagernet/sing-box/include"
-	"github.com/sagernet/sing-box/option"
-	"github.com/sagernet/sing/common/json"
+	"github.com/metacubex/mihomo/hub"
+	"github.com/metacubex/mihomo/hub/executor"
 )
-
-type instance struct {
-	box    *box.Box
-	cancel context.CancelFunc
-}
 
 var (
 	mu     sync.Mutex
-	active = make(map[int32]*instance)
+	active = make(map[int32]bool)
 )
 
 func configPath(port int32) string {
@@ -40,8 +32,8 @@ func errorPath(port int32) string {
 	return filepath.Join(os.TempDir(), fmt.Sprintf("hg_proxy_%d.err", port))
 }
 
-// Start reads the config JSON for port from the temp file and starts an
-// in-process sing-box instance. On failure the reason is written to the err file.
+// Start reads the mihomo config for port from the temp file and starts an
+// in-process mihomo instance. On failure the reason is written to the err file.
 func Start(port int32) (err error) {
 	defer func() {
 		if err != nil {
@@ -56,40 +48,24 @@ func Start(port int32) (err error) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	if old, ok := active[port]; ok {
-		old.cancel()
-		old.box.Close()
-		delete(active, port)
+	if len(active) > 0 {
+		executor.Shutdown()
+		active = make(map[int32]bool)
 	}
-
-	ctx, cancel := context.WithCancel(include.Context(context.Background()))
-	options, err := json.UnmarshalExtendedContext[option.Options](ctx, content)
-	if err != nil {
-		cancel()
+	if err = hub.Parse(content); err != nil {
 		return err
 	}
-	boxInstance, err := box.New(box.Options{Context: ctx, Options: options})
-	if err != nil {
-		cancel()
-		return err
-	}
-	if err = boxInstance.Start(); err != nil {
-		boxInstance.Close()
-		cancel()
-		return err
-	}
-	active[port] = &instance{box: boxInstance, cancel: cancel}
+	active[port] = true
 	_ = os.Remove(errorPath(port))
 	return nil
 }
 
-// Stop stops the sing-box instance listening on port (if any).
+// Stop stops the running mihomo instance (if any).
 func Stop(port int32) {
 	mu.Lock()
 	defer mu.Unlock()
-	if old, ok := active[port]; ok {
-		old.cancel()
-		old.box.Close()
+	if active[port] {
+		executor.Shutdown()
 		delete(active, port)
 	}
 }
@@ -98,6 +74,5 @@ func Stop(port int32) {
 func Running(port int32) bool {
 	mu.Lock()
 	defer mu.Unlock()
-	_, ok := active[port]
-	return ok
+	return active[port]
 }

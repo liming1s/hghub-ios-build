@@ -2,14 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { pluginError } from "../plugins/client";
 import { parseSubscription, type AirportNode } from "./airport";
-import { loadLineSaved, saveLineSaved, startLineProxy, stopLineProxy, testLineProxy, type LineTest } from "./lineProxy";
+import { loadLineSaved, saveLineSaved, startLineProxy, stopLineProxy, testLineProxyNodes, type LineTest } from "./lineProxy";
 
 const SUB_PRESETS = [
   { name: "机场①", url: "https://7777699.xyz/api/v1/owo?OwO=19f5ea820dafa3a94cf7b77d34892dd4" },
   { name: "机场②", url: "https://dasho.xn--cp3a08l.com/api/v1/pq/15c2f03ede1303e0821b0afd62abc8ba" },
 ];
 const DEFAULT_SUB = SUB_PRESETS[0].url;
-const TEST_PORTS = [7891, 7892];
+
 
 const btn = {
   padding: "7px 12px",
@@ -49,9 +49,7 @@ export default function LineProxyPanel() {
   const [enabled, setEnabled] = useState<boolean>(!!initial?.enabled);
   const [results, setResults] = useState<Record<string, LineTest>>(initial?.results || {});
   const resultsRef = useRef<Record<string, LineTest>>({ ...(initial?.results || {}) });
-  const cancelRef = useRef(false);
   const [busy, setBusy] = useState("");
-  const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [status, setStatus] = useState<CoreStatus | null>(null);
@@ -101,14 +99,6 @@ export default function LineProxyPanel() {
     persist({ results: next });
   };
 
-  const runOne = async (index: number, port: number): Promise<LineTest> => {
-    try {
-      return await testLineProxy(nodes[index], port);
-    } catch (e) {
-      return { ok: false, error: (e as any)?.message ? pluginError(e) : String(e) };
-    }
-  };
-
   const fetchNodes = async () => {
     setBusy("fetch");
     setError("");
@@ -135,7 +125,7 @@ export default function LineProxyPanel() {
     setError("");
     setNotice("");
     try {
-      await startLineProxy(node);
+      await startLineProxy(nodes, index);
       setEnabled(true);
       persist({ url, nodes, selected: index, enabled: true });
       setNotice(`已通过「${node.name}」启动`);
@@ -176,7 +166,8 @@ export default function LineProxyPanel() {
     setBusy("test");
     setError("");
     setNotice("正在测试当前节点…");
-    const r = await runOne(selected, TEST_PORTS[0]);
+    const rs = await testLineProxyNodes(nodes, [selected]);
+    const r = rs[selected] || { ok: false, error: "测试无结果" };
     applyResults({ ...resultsRef.current, [selected]: r });
     setNotice(r.ok ? `当前节点可用 · ${r.ms ?? 0} ms` : `当前节点不可用：${r.error || "连接失败"}`);
     setBusy("");
@@ -184,38 +175,19 @@ export default function LineProxyPanel() {
 
   const testAll = async () => {
     if (!nodes.length) return;
-    cancelRef.current = false;
     setBusy("testall");
     setError("");
-    setNotice("");
-    const total = nodes.length;
-    let done = 0;
-    setProgress({ done, total });
     setNotice("正在测试全部节点…");
-    for (let i = 0; i < total; i += TEST_PORTS.length) {
-      if (cancelRef.current) break;
-      const batch: number[] = [];
-      for (let k = 0; k < TEST_PORTS.length && i + k < total; k++) batch.push(i + k);
-      const rs = await Promise.all(batch.map((idx, k) => runOne(idx, TEST_PORTS[k])));
-      const merged: Record<string, LineTest> = { ...resultsRef.current };
-      for (let k = 0; k < batch.length; k++) merged[batch[k]] = rs[k];
-      applyResults(merged);
-      done += batch.length;
-      setProgress({ done, total });
-      setNotice(`正在测试 ${Math.min(done, total)}/${total}…`);
-    }
+    const total = nodes.length;
+    const idx = Array.from({ length: total }, (_, i) => i);
+    const rs = await testLineProxyNodes(nodes, idx);
+    applyResults({ ...resultsRef.current, ...rs });
     setBusy("");
-    if (cancelRef.current) {
-      setNotice("已停止测试，已测结果保留");
-    } else {
-      const good = Object.entries(resultsRef.current).filter(([k, v]) => v.ok && Number(k) < total).length;
-      setNotice(`测试完成：${good}/${total} 个节点可用`);
-    }
+    const good = idx.filter((i) => rs[i]?.ok).length;
+    setNotice(`测试完成：${good}/${total} 个节点可用`);
   };
 
-  const cancelTest = () => {
-    cancelRef.current = true;
-  };
+
 
   const running = !!status && status.alive && status.portOpen;
   const selectedResult = results[selected];
@@ -227,7 +199,7 @@ export default function LineProxyPanel() {
     >
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
         <div style={{ fontSize: "13px", fontWeight: 600 }}>
-          线路加速 · 测试版{running ? " · 已连接" : enabled ? " · 启动中" : ""}
+          线路加速{running ? " · 已连接" : enabled ? " · 启动中" : ""}
         </div>
         <span style={{ fontSize: "11px", opacity: 0.6 }}>{nodes.length ? nodes.length + " 个节点" : ""}</span>
       </div>
@@ -298,13 +270,8 @@ export default function LineProxyPanel() {
           {busy === "test" ? "测试中…" : "测试当前节点"}
         </button>
         <button type="button" style={btn} disabled={!nodes.length || busy !== ""} onClick={() => void testAll()}>
-          {busy === "testall" ? `测试中 ${progress.done}/${progress.total}…` : "测试全部线路"}
+          {busy === "testall" ? "测试中…" : "测试全部线路"}
         </button>
-        {busy === "testall" ? (
-          <button type="button" style={btn} onClick={cancelTest}>
-            停止测试
-          </button>
-        ) : null}
       </div>
 
       {notice ? <div style={{ marginTop: "6px", fontSize: "12px", opacity: 0.75 }}>{notice}</div> : null}
@@ -318,7 +285,7 @@ export default function LineProxyPanel() {
       ) : null}
 
       <div style={{ marginTop: "8px", fontSize: "11px", opacity: 0.55, lineHeight: 1.5 }}>
-        测试会为每个节点临时起一个内核（不影响当前已连接的线路），完成后自动关闭。测试结果为该节点能否通过代理访问海外测试地址；✓ 后面是延迟，✗ 表示不可用。
+        测试用 mihomo（Clash Meta）内核的延迟接口逐节点测速（测速地址 http://www.gstatic.com/generate_204，与 Clash 一致），不影响当前已连接的线路；✓ 后面是延迟毫秒，✗ 表示不可用。
       </div>
     </section>
   );
