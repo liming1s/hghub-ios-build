@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { checkAppUpdate, type AppRelease } from "../appUpdates";
 import { useStore, type Tab } from "../store";
-import { APP_VERSION, isMobile } from "../environment";
+import { APP_VERSION, isMobile, platform } from "../environment";
 import { useHost } from "./HostContext";
 import { BrowseFrame, Notice } from "./BrowsePages";
 import { pluginError } from "./client";
@@ -97,14 +97,24 @@ function AppUpdateSetting() {
   const open = async () => {
     if (!release || opening) return;
     setOpening(true); setError("");
-    try { await invoke<void>("open_url", { url: release.url }); }
-    catch { setError("无法打开浏览器，请重试"); }
-    finally { setOpening(false); }
+    try {
+      if (platform === "android") {
+        setMessage("正在下载新版本，请稍候…");
+        const path = await invoke<string>("download_update", { url: release.url });
+        setMessage("下载完成，正在打开安装器…");
+        await invoke<void>("install_apk", { path });
+        setMessage("已打开系统安装器，按提示完成更新");
+      } else {
+        await invoke<void>("open_url", { url: release.url });
+      }
+    } catch (e) {
+      setError(typeof e === "string" ? e : e instanceof Error ? e.message : "更新失败，请重试");
+    } finally { setOpening(false); }
   };
   return <div>
     <Setting icon={<IRefresh size={16}/>} title="检查更新" description={<span role="status">{message}</span>}>
       <div className="flex flex-col items-end gap-2 text-[12px] text-primary">
-        {release?.available && <button className="pressable disabled:opacity-50" disabled={opening || checking} onClick={() => void open()}>{opening ? "正在打开…" : "前往 Release"}</button>}
+        {release?.available && <button className="pressable disabled:opacity-50" disabled={opening || checking} onClick={() => void open()}>{opening ? (platform === "android" ? "下载中…" : "正在打开…") : (platform === "android" ? "下载并安装" : "前往 Release")}</button>}
         <button className="pressable disabled:opacity-50" disabled={checking || opening} onClick={() => void check()}>{checking ? "检查中…" : release ? "重新检查" : "检查更新"}</button>
       </div>
     </Setting>

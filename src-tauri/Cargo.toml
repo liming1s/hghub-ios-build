@@ -1,6 +1,6 @@
 [package]
 name = "huangguo-client"
-version = "0.0.40"
+version = "0.0.41"
 description = "HGhub · 插件视频播放器"
 authors = ["HGhub"]
 license = "PolyForm-Noncommercial-1.0.0"

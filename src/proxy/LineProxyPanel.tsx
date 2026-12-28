@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { remoteGet } from "../remote";
 import { pluginError } from "../plugins/client";
 import { parseSubscription, type AirportNode } from "./airport";
 import { loadLineSaved, saveLineSaved, startLineProxy, stopLineProxy, testLineProxyNodes, type LineTest } from "./lineProxy";
@@ -31,7 +32,7 @@ export default function LineProxyPanel() {
     let live = true;
     void (async () => {
       try {
-        const text = await invoke<string>("proxy_core_fetch_subscription", { url: "https://658666.xyz/pub/subs.json" });
+        const text = await remoteGet("/pub/subs.json");
         const arr = JSON.parse(text);
         if (Array.isArray(arr)) {
           const list = arr

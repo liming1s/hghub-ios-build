@@ -793,28 +793,184 @@ pub fn proxy_core_status(app: AppHandle, state: State<'_, ProxyCore>) -> Value {
 }
 
 #[tauri::command]
-pub async fn proxy_core_fetch_subscription(url: String) -> Result<String, String> {
+pub async fn proxy_core_fetch_subscription(
+    url: String,
+    headers: Option<std::collections::HashMap<String, String>>,
+) -> Result<String, String> {
     let url = url.trim().to_string();
     if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err("订阅链接需要以 http:// 或 https:// 开头".into());
+        return Err("地址需要以 http:// 或 https:// 开头".into());
     }
     let client = reqwest::Client::builder()
         .no_proxy()
-        .timeout(Duration::from_secs(40))
+        .timeout(Duration::from_secs(15))
+        .user_agent("clash-verge/1.7")
+        .build()
+        .map_err(|e| format!("创建请求失败：{e}"))?;
+    let mut last_err = String::new();
+    for attempt in 0..2 {
+        let mut req = client.get(&url).header("Accept", "*/*");
+        if let Some(h) = &headers {
+            for (k, v) in h {
+                req = req.header(k, v);
+            }
+        }
+        match req.send().await {
+            Ok(resp) => {
+                let status = resp.status();
+                let code = status.as_u16();
+                let body = resp.text().await.unwrap_or_default();
+                if status.is_success() || code == 401 || code == 403 || code == 404 {
+                    // 非 2xx 也把响应体交回前端（服务器会返回 JSON 错误说明）
+                    return Ok(body);
+                }
+                last_err = format!("服务器返回 HTTP {}", code);
+            }
+            Err(e) => {
+                last_err = format!("网络请求失败：{e}");
+            }
+        }
+        if attempt == 0 {
+            tokio::time::sleep(Duration::from_millis(350)).await;
+        }
+    }
+    Err(last_err)
+}
+
+/// 应用内下载更新包（安卓 APK），保存到应用缓存目录并返回路径。
+#[tauri::command]
+pub async fn download_update(app: AppHandle, url: String) -> Result<String, String> {
+    use tauri::Manager;
+    if url.trim().is_empty() {
+        return Err("下载地址为空".into());
+    }
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(300))
         .user_agent("clash-verge/1.7")
         .build()
         .map_err(|e| format!("创建请求失败：{e}"))?;
     let resp = client
-        .get(&url)
+        .get(url.trim())
         .header("Accept", "*/*")
         .send()
         .await
-        .map_err(|e| format!("拉取订阅失败：{e}"))?;
+        .map_err(|e| format!("下载失败：{e}"))?;
     let status = resp.status();
     if !status.is_success() {
-        return Err(format!("订阅服务器返回 HTTP {}", status.as_u16()));
+        return Err(format!("下载失败：HTTP {}", status.as_u16()));
     }
-    resp.text().await.map_err(|e| format!("读取订阅内容失败：{e}"))
+    let bytes = resp.bytes().await.map_err(|e| format!("下载中断：{e}"))?;
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join("hghub-update.apk");
+    std::fs::write(&path, &bytes).map_err(|e| format!("保存安装包失败：{e}"))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// 调起系统安装器安装刚下载的 APK（安卓）。
+#[tauri::command]
+pub fn install_apk(path: String) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        install_apk_android(&path)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = path;
+        Err("当前平台不支持应用内安装".into())
+    }
+}
+
+#[cfg(target_os = "android")]
+fn install_apk_android(path: &str) -> Result<(), String> {
+    use jni::objects::{JObject, JString, JValue};
+    let context = ndk_context::android_context();
+    let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) }.map_err(|e| e.to_string())?;
+    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+    let ctx = unsafe { JObject::from_raw(context.context() as jni::sys::jobject) };
+
+    let run = |env: &mut jni::JNIEnv| -> Result<(), String> {
+        let pkg_s = env
+            .call_method(&ctx, "getPackageName", "()Ljava/lang/String;", &[])
+            .and_then(|v| v.l())
+            .map_err(|e| e.to_string())?;
+        let pkg: String = env
+            .get_string(&JString::from(pkg_s))
+            .map_err(|e| e.to_string())?
+            .into();
+        let authority = JObject::from(
+            env.new_string(format!("{}.fileprovider", pkg))
+                .map_err(|e| e.to_string())?,
+        );
+        let path_s = JObject::from(
+            env.new_string(path).map_err(|e| e.to_string())?,
+        );
+        let file = env
+            .new_object(
+                "java/io/File",
+                "(Ljava/lang/String;)V",
+                &[JValue::Object(&path_s)],
+            )
+            .map_err(|e| e.to_string())?;
+        let uri = env
+            .call_static_method(
+                "androidx/core/content/FileProvider",
+                "getUriForFile",
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/io/File;)Landroid/net/Uri;",
+                &[
+                    JValue::Object(&ctx),
+                    JValue::Object(&authority),
+                    JValue::Object(&file),
+                ],
+            )
+            .and_then(|v| v.l())
+            .map_err(|e| e.to_string())?;
+        let action = JObject::from(
+            env.new_string("android.intent.action.VIEW")
+                .map_err(|e| e.to_string())?,
+        );
+        let mime = JObject::from(
+            env.new_string("application/vnd.android.package-archive")
+                .map_err(|e| e.to_string())?,
+        );
+        let intent = env
+            .new_object(
+                "android/content/Intent",
+                "(Ljava/lang/String;)V",
+                &[JValue::Object(&action)],
+            )
+            .map_err(|e| e.to_string())?;
+        env.call_method(
+            &intent,
+            "setDataAndType",
+            "(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;",
+            &[JValue::Object(&uri), JValue::Object(&mime)],
+        )
+        .map_err(|e| e.to_string())?;
+        // FLAG_GRANT_READ_URI_PERMISSION | FLAG_ACTIVITY_NEW_TASK
+        env.call_method(
+            &intent,
+            "addFlags",
+            "(I)Landroid/content/Intent;",
+            &[JValue::Int(1 | 0x1000_0000)],
+        )
+        .map_err(|e| e.to_string())?;
+        env.call_method(
+            &ctx,
+            "startActivity",
+            "(Landroid/content/Intent;)V",
+            &[JValue::Object(&intent)],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    };
+    let result = run(&mut env);
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_describe();
+        let _ = env.exception_clear();
+    }
+    result.map_err(|e| format!("打开安装器失败：{e}"))
 }
 
 /// 用 mihomo 的外部控制接口批量测节点延迟（与 Clash / Clash Meta 同一口径）。

@@ -1,6 +1,7 @@
 // 应用更新检查：读取服务器上的 version.json
 const UPDATE_URL = "https://658666.xyz/pub/version.json";
 import { platform } from "./environment";
+import { remoteGet } from "./remote";
 
 export type AppRelease = { tag: string; url: string; available: boolean; notes?: string };
 
@@ -38,21 +39,25 @@ export function compareVersions(left: string, right: string): number {
 }
 
 export async function checkAppUpdate(currentVersion: string, signal: AbortSignal): Promise<AppRelease | null> {
-  let response: Response;
+  if (signal.aborted) throw new DOMException("aborted", "AbortError");
+  let text: string;
   try {
-    response = await fetch(UPDATE_URL, {
-      headers: { Accept: "application/json" },
-      credentials: "omit", cache: "no-store", signal,
-    });
+    text = await Promise.race([
+      remoteGet("/pub/version.json"),
+      new Promise<never>((_, reject) => {
+        const onAbort = () => reject(new DOMException("aborted", "AbortError"));
+        if (signal.aborted) onAbort();
+        else signal.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
   } catch (error) {
     if (signal.aborted) throw error;
     throw new Error("无法连接更新服务器，请检查网络后重试");
   }
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`检查更新失败（HTTP ${response.status}），请稍后重试`);
   let data: any;
-  try { data = await response.json(); }
+  try { data = JSON.parse(text); }
   catch { throw new Error("更新服务器返回的信息无效，请稍后重试"); }
+  if (data && data.ok === false && !data.version) return null;
   if (!data || typeof data.version !== "string" || typeof data.url !== "string") {
     throw new Error("更新服务器返回的信息无效，请稍后重试");
   }

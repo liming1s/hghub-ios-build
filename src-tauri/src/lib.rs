@@ -96,7 +96,9 @@ pub fn run() {
             proxy_core::proxy_core_stop,
             proxy_core::proxy_core_status,
             proxy_core::proxy_core_fetch_subscription,
-            proxy_core::proxy_core_test
+            proxy_core::proxy_core_test,
+            proxy_core::download_update,
+            proxy_core::install_apk
         ])
         .build(tauri::generate_context!())
         .expect("error while building HGhub")

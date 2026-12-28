@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { remoteGet } from "../remote";
 import { BrowseFrame, EmptySources, Notice, type OpenMedia } from "./BrowsePages";
 import { useHost, libraryKey, type LibraryEntry } from "./HostContext";
 import { onPluginAuthFailure, onPluginAuthSuccess, pluginCommand, pluginError, type InstalledPlugin } from "./client";
@@ -25,7 +25,7 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
     let live = true;
     const loadSupport = async () => {
       try {
-        const text = await invoke<string>("proxy_core_fetch_subscription", { url: "https://658666.xyz/pub/support.json?t=" + Date.now() });
+        const text = await remoteGet("/pub/support.json?t=" + Date.now());
         const j = JSON.parse(text);
         if (live && j && typeof j.title === "string") setSupport({ title: j.title || "", subtitle: String(j.subtitle || "") });
       } catch { /* 用默认文案 */ }

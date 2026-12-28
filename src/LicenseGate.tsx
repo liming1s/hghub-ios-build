@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import CryptoJS from "crypto-js";
 import { invoke } from "@tauri-apps/api/core";
 import { pluginCommand } from "./plugins/client";
+import { remoteGet } from "./remote";
 import { BUILTIN_PLUGINS } from "./builtin";
 import { autoStartLineProxy } from "./proxy/lineProxy";
 
@@ -72,18 +73,15 @@ function decryptConfig(box: { iv: string; data: string }, key: string, dev: stri
 
 async function verifyKey(key: string): Promise<StoredLicense> {
   const dev = await deviceId();
-  const res = await fetch(AUTH_SERVER + "/app/config?device=" + encodeURIComponent(dev), {
-    headers: { "X-License-Key": key },
-  });
-  const text = await res.text();
+  const text = await remoteGet("/v1/app/config?device=" + encodeURIComponent(dev), { "X-License-Key": key });
   let body: any = null;
   try {
     body = JSON.parse(text);
   } catch {
     throw new Error("授权服务器返回异常");
   }
-  if (!res.ok || !body || body.ok === false) {
-    throw new Error((body && body.message) || "授权失败（HTTP " + res.status + "）");
+  if (!body || body.ok === false) {
+    throw new Error((body && body.message) || "授权失败");
   }
   const cfg = decryptConfig(body.data, key, dev);
   return {

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { remoteGet } from "./remote";
 
 const ANNOUNCEMENT_URL = "https://658666.xyz/pub/announcement.json";
 
@@ -9,22 +10,17 @@ export default function AnnouncementPopup() {
   const [ann, setAnn] = useState<Announcement | null>(null);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 12000);
+    let alive = true;
     void (async () => {
       try {
-        const res = await fetch(ANNOUNCEMENT_URL, { cache: "no-store", signal: controller.signal });
-        if (!res.ok) return;
-        const data = (await res.json()) as Announcement;
-        if (!data || !data.enabled || !data.content || !data.content.trim()) return;
+        const data = JSON.parse(await remoteGet("/pub/announcement.json")) as Announcement;
+        if (!alive || !data || !data.enabled || !data.content || !data.content.trim()) return;
         setAnn(data);
       } catch {
         /* 公告拉取失败不打扰用户 */
-      } finally {
-        window.clearTimeout(timer);
       }
     })();
-    return () => { window.clearTimeout(timer); controller.abort(); };
+    return () => { alive = false; };
   }, []);
 
   if (!ann) return null;
