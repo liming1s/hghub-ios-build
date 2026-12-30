@@ -70,6 +70,11 @@ jobs:
         env:
           CI: "true"
         run: pnpm tauri ios init --ci
+      - name: Add native AVPlayer source
+        run: |
+          set -e
+          cp src-tauri/ios-player/HgPlayer.swift src-tauri/gen/apple/Sources/HgPlayer.swift
+          ls -la src-tauri/gen/apple/Sources
 
       - name: Prebuild Rust lib for iOS
         run: |
@@ -100,7 +105,10 @@ jobs:
                   out.append(indent + '- script: echo prebuilt rust lib')
               else:
                   out.append(line)
-          p.write_text('\n'.join(out) + '\n')
+          text = '\n'.join(out) + '\n'
+          if 'SWIFT_VERSION' not in text:
+              text = text.replace('ENABLE_BITCODE: false', 'ENABLE_BITCODE: false\n          SWIFT_VERSION: 5.0')
+          p.write_text(text)
           PYEOF
           cd src-tauri/gen/apple
           xcodegen generate

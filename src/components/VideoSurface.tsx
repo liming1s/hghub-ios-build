@@ -4,6 +4,8 @@ import workerPath from 'hls.js/dist/hls.worker.js?url';
 import { hlsPlaybackPath } from '../plugins/mediaCapabilities';
 import { playbackTiming } from '../plugins/playbackTiming';
 import { pluginCommand, type PreparedMedia } from "../plugins/client";
+import { invoke } from "@tauri-apps/api/core";
+import { isIOSDevice } from "../plugins/mediaCapabilities";
 
 export interface VideoHandle {
   el: () => HTMLVideoElement | null;
@@ -22,15 +24,20 @@ interface Props {
   onEnded?: () => void; onError: () => void;
 }
 
+const NATIVE_IOS = isIOSDevice();
+const nativeCmd = (action: string, params?: Record<string, unknown>) => invoke<any>("ios_player_command", { action, params: params || {} });
+
 /** Same surface/handle as the original player, loading only host-prepared media URLs. */
 export default forwardRef<VideoHandle, Props>(function VideoSurface(props, forwarded) {
-  const ref=useRef<HTMLVideoElement>(null), latest=useRef(props), hls=useRef<Hls|null>(null);
+  const ref=useRef<HTMLVideoElement>(null), latest=useRef(props), hls=useRef<Hls|null>(null), rootRef=useRef<HTMLDivElement>(null);
+  const nativeState=useRef({duration:0,playing:false});
   const playAttempt=useRef(0), wantsPlay=useRef(props.autoPlay!==false);
   latest.current=props;
   const play=()=>{
     const v=ref.current;
     if(!v || !latest.current.active || document.hidden)return;
     wantsPlay.current=true;
+    if(NATIVE_IOS){latest.current.onWaiting();void nativeCmd("play").catch(()=>{});return;}
     const attempt=++playAttempt.current, sessionId=latest.current.media.sessionId;
     if(v.paused || v.readyState<3)latest.current.onWaiting();
     void v.play().catch((error:unknown)=>{
@@ -41,14 +48,105 @@ export default forwardRef<VideoHandle, Props>(function VideoSurface(props, forwa
       else latest.current.onError();
     });
   };
-  const pause=()=>{wantsPlay.current=false;playAttempt.current++;const v=ref.current;if(!v)return;const alreadyPaused=v.paused;v.pause();if(alreadyPaused)latest.current.onPause();};
+  const pause=()=>{wantsPlay.current=false;playAttempt.current++;if(NATIVE_IOS){void nativeCmd("pause").catch(()=>{});latest.current.onPause();return;}const v=ref.current;if(!v)return;const alreadyPaused=v.paused;v.pause();if(alreadyPaused)latest.current.onPause();};
   useImperativeHandle(forwarded,()=>({
     el:()=>ref.current, play, pause,
-    toggle:()=>{const v=ref.current;if(v?.paused)play();else pause();},
-    seek:(t)=>{const v=ref.current;if(!v || !Number.isFinite(t) || !Number.isFinite(v.duration))return;const target=Math.max(0,Math.min(v.duration-.15,t));hls.current?.startLoad(target);v.currentTime=target;latest.current.onTime(target);},
-    rate:r=>{if(ref.current)ref.current.playbackRate=r;},mute:m=>{if(ref.current)ref.current.muted=m;},volume:n=>{if(ref.current)ref.current.volume=n;},
+    toggle:()=>{if(NATIVE_IOS){if(nativeState.current.playing)pause();else play();return;}const v=ref.current;if(v?.paused)play();else pause();},
+    seek:(t)=>{if(NATIVE_IOS){const d=nativeState.current.duration;if(!Number.isFinite(t)||!(d>0))return;const target=Math.max(0,Math.min(d-.15,t));void nativeCmd("seek",{seconds:target}).catch(()=>{});latest.current.onTime(target);return;}const v=ref.current;if(!v || !Number.isFinite(t) || !Number.isFinite(v.duration))return;const target=Math.max(0,Math.min(v.duration-.15,t));hls.current?.startLoad(target);v.currentTime=target;latest.current.onTime(target);},
+    rate:r=>{if(NATIVE_IOS){void nativeCmd("set_rate",{rate:r}).catch(()=>{});return;}if(ref.current)ref.current.playbackRate=r;},
+    mute:m=>{if(NATIVE_IOS){void nativeCmd("set_volume",{volume:latest.current.volume,muted:m}).catch(()=>{});return;}if(ref.current)ref.current.muted=m;},
+    volume:n=>{if(NATIVE_IOS){void nativeCmd("set_volume",{volume:n,muted:latest.current.muted}).catch(()=>{});return;}if(ref.current)ref.current.volume=n;},
   }),[]);
   useEffect(()=>{
+    if (NATIVE_IOS) {
+      const v = ref.current;
+      if (!v) return;
+      let disposed = false, failed = false, ended = false, firstFrameDone = false;
+      const st = { ready: false, playing: false, waiting: false, lastT: 0, duration: 0 };
+      nativeState.current = st;
+      wantsPlay.current = latest.current.autoPlay !== false;
+      const p = latest.current;
+      const fail = () => { if (disposed || failed) return; failed = true; latest.current.onError(); };
+      // 让 <video> 及其祖先背景透明，露出后面的原生 AVPlayer 图层
+      const restored: { el: HTMLElement; bg: string }[] = [];
+      let cur: HTMLElement | null = v;
+      while (cur) { restored.push({ el: cur, bg: cur.style.background }); cur.style.background = "transparent"; cur = cur.parentElement; }
+      let lastKey = "";
+      const syncFrame = () => {
+        const box = rootRef.current || v;
+        const r = box.getBoundingClientRect();
+        const c = latest.current;
+        const key = [r.left, r.top, r.width, r.height, c.scale, c.panX, c.panY, c.fit].join(",");
+        if (key === lastKey) return;
+        lastKey = key;
+        void nativeCmd("set_frame", { x: r.left, y: r.top, w: r.width, h: r.height, scale: c.scale, panX: c.panX, panY: c.panY }).catch(() => {});
+        void nativeCmd("set_fit", { cover: c.fit === "cover" }).catch(() => {});
+      };
+      const started = performance.now();
+      void (async () => {
+        try {
+          await nativeCmd("open", { url: p.media.url, autoplay: false, rate: p.rate, muted: p.muted, volume: p.volume });
+          if (disposed) { void nativeCmd("close").catch(() => {}); return; }
+          syncFrame();
+          playbackTiming(p.media.sessionId, 'media-load');
+          if (p.position > 0) await nativeCmd("seek", { seconds: p.position });
+          if (p.active && wantsPlay.current) await nativeCmd("play");
+        } catch { fail(); }
+      })();
+      const onVis = () => {
+        if (document.hidden) { void nativeCmd("pause").catch(() => {}); }
+        else if (wantsPlay.current && latest.current.active) { void nativeCmd("play").catch(() => {}); }
+      };
+      document.addEventListener("visibilitychange", onVis);
+      const timer = window.setInterval(async () => {
+        if (disposed) return;
+        syncFrame();
+        let stt: any;
+        try { stt = await nativeCmd("state"); } catch { return; }
+        if (disposed) return;
+        if (stt.error) { fail(); return; }
+        const dur = Number(stt.duration) || 0, t = Number(stt.time) || 0, buf = Number(stt.buffered) || 0;
+        st.duration = dur;
+        if (dur > 0 && !st.ready) {
+          st.ready = true;
+          latest.current.onDuration(dur);
+          if (Number(stt.width) > 0) latest.current.onSize(Number(stt.width), Number(stt.height));
+          if (!firstFrameDone && t > 0) { firstFrameDone = true; playbackTiming(p.media.sessionId, 'first-frame', started); }
+          if (latest.current.position > 0) void nativeCmd("seek", { seconds: latest.current.position }).catch(() => {});
+        }
+        if (Number(stt.width) > 0) latest.current.onSize(Number(stt.width), Number(stt.height));
+        if (Math.abs(t - st.lastT) >= 0.05 || (t === 0 && st.lastT > 0.5)) {
+          const advanced = t > st.lastT + 0.01;
+          st.lastT = t;
+          latest.current.onTime(t);
+          if (advanced && wantsPlay.current && latest.current.active && !document.hidden && dur > 0 && t >= dur - 0.3 && !ended) { ended = true; latest.current.onEnded?.(); }
+          if (t < dur - 0.5) ended = false;
+        }
+        if (dur > 0) {
+          latest.current.onBuffered(Math.max(0, Math.min(1, buf / dur)));
+          latest.current.onBuffer?.(Math.max(0, buf - t));
+        }
+        const playing = !!stt.playing;
+        nativeState.current.playing = playing;
+        if (playing) {
+          if (!st.playing) { st.playing = true; st.waiting = false; latest.current.onPlaying(); }
+        } else if (st.playing || st.waiting) {
+          st.playing = false;
+          if (wantsPlay.current && latest.current.active && !document.hidden && dur > 0 && t < dur - 0.35 && t > 0) {
+            if (!st.waiting) { st.waiting = true; latest.current.onWaiting(); }
+          } else if (!wantsPlay.current) {
+            st.waiting = false; latest.current.onPause();
+          }
+        }
+      }, 250);
+      return () => {
+        disposed = true;
+        document.removeEventListener("visibilitychange", onVis);
+        window.clearInterval(timer);
+        restored.forEach(({ el, bg }) => { el.style.background = bg; });
+        void nativeCmd("close").catch(() => {});
+      };
+    }
     const v=ref.current!;let disposed=false,failed=false,resume=false;
     playAttempt.current++;wantsPlay.current=latest.current.autoPlay!==false;
     const started=performance.now(); let firstFrame: number | undefined;
@@ -89,13 +187,13 @@ export default forwardRef<VideoHandle, Props>(function VideoSurface(props, forwa
     const timer=expiry?window.setTimeout(fail,Math.max(1000,Math.min(2_147_483_647,expiry-Date.now()-5000))):undefined;
     return()=>{disposed=true;playAttempt.current++;if(firstFrame!==undefined)v.cancelVideoFrameCallback(firstFrame);clearTimeout(timer);activity(false);document.removeEventListener("visibilitychange",visibility);v.removeEventListener("loadedmetadata",metadata);v.removeEventListener("error",fail);v.removeEventListener("playing",playing);v.removeEventListener("pause",paused);v.removeEventListener("ended",finish);v.removeEventListener("timeupdate",timeUpdate);v.removeEventListener("seeked",seeked);hls.current?.destroy();hls.current=null;v.pause();v.removeAttribute("src");v.load();};
   },[props.media.sessionId,props.media.version]);
-  useEffect(()=>{const v=ref.current;if(v){v.muted=props.muted;v.volume=props.volume;v.playbackRate=props.rate;}},[props.muted,props.volume,props.rate]);
-  useEffect(()=>{if(!props.active||document.hidden){ref.current?.pause();hls.current?.stopLoad();}else if(hls.current)hls.current.startLoad(ref.current?.currentTime||props.position);},[props.active,props.media.sessionId,props.media.version]);
+  useEffect(()=>{if(NATIVE_IOS){void nativeCmd("set_volume",{volume:props.volume,muted:props.muted}).catch(()=>{});void nativeCmd("set_rate",{rate:props.rate}).catch(()=>{});return;}const v=ref.current;if(v){v.muted=props.muted;v.volume=props.volume;v.playbackRate=props.rate;}},[props.muted,props.volume,props.rate]);
+  useEffect(()=>{if(NATIVE_IOS){if(!props.active||document.hidden){void nativeCmd("pause").catch(()=>{});}else if(wantsPlay.current){void nativeCmd("play").catch(()=>{});}return;}if(!props.active||document.hidden){ref.current?.pause();hls.current?.stopLoad();}else if(hls.current)hls.current.startLoad(ref.current?.currentTime||props.position);},[props.active,props.media.sessionId,props.media.version]);
   const dimensions=()=>{const v=ref.current!;if(Number.isFinite(v.duration))latest.current.onDuration(v.duration);if(v.videoWidth)latest.current.onSize(v.videoWidth,v.videoHeight);};
   const buffered=(v:HTMLVideoElement)=>{props.onBuffered(v.duration&&v.buffered.length?v.buffered.end(v.buffered.length-1)/v.duration:0);let ahead=0;for(let i=0;i<v.buffered.length;i++)if(v.buffered.start(i)<=v.currentTime+.1&&v.buffered.end(i)>v.currentTime)ahead=v.buffered.end(i)-v.currentTime;props.onBuffer?.(ahead);};
-  return <div className="absolute inset-0 overflow-hidden" onClick={props.onClick}>
-    <video ref={ref} playsInline preload="auto" autoPlay={props.autoPlay && props.active} crossOrigin="anonymous" poster={props.poster} className="w-full h-full"
-      style={{objectFit:props.fit,transform:`translate(${props.panX}px, ${props.panY}px) scale(${props.scale})`,transition:props.isGesturing?"none":"transform .18s ease"}}
+  return <div ref={rootRef} className="absolute inset-0 overflow-hidden" onClick={props.onClick}>
+    <video ref={ref} playsInline preload="auto" autoPlay={props.autoPlay && props.active} crossOrigin="anonymous" poster={NATIVE_IOS?undefined:props.poster} className="w-full h-full"
+      style={{opacity:NATIVE_IOS?0:1,objectFit:props.fit,transform:`translate(${props.panX}px, ${props.panY}px) scale(${props.scale})`,transition:props.isGesturing?"none":"transform .18s ease"}}
       onLoadedMetadata={dimensions} onLoadedData={dimensions} onTimeUpdate={e=>{props.onTime(e.currentTarget.currentTime);buffered(e.currentTarget);}}
       onProgress={e=>buffered(e.currentTarget)}
       onPlay={()=>{if(!ref.current?.paused){wantsPlay.current=true;props.onWaiting();}}}

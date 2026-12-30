@@ -1,4 +1,5 @@
 mod commands;
+mod ios_player;
 mod logging;
 #[cfg(target_os = "macos")]
 mod macos_titlebar;
@@ -98,7 +99,8 @@ pub fn run() {
             proxy_core::proxy_core_fetch_subscription,
             proxy_core::proxy_core_test,
             proxy_core::download_update,
-            proxy_core::install_apk
+            proxy_core::install_apk,
+            ios_player::ios_player_command
         ])
         .build(tauri::generate_context!())
         .expect("error while building HGhub")
