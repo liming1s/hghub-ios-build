@@ -107,8 +107,12 @@ jobs:
               else:
                   out.append(line)
           text = '\n'.join(out) + '\n'
+          import re
           if 'SWIFT_VERSION' not in text:
-              text = text.replace('ENABLE_BITCODE: false', 'ENABLE_BITCODE: false\n          SWIFT_VERSION: 5.0')
+              m = re.search(r'^(\\s*)ENABLE_BITCODE: false\\s*$', text, re.M)
+              if m:
+                  sw = m.group(1)
+                  text = text[:m.end()] + '\\n' + sw + 'SWIFT_VERSION: 5.0' + text[m.end():]
           p.write_text(text)
           PYEOF
           cd src-tauri/gen/apple
